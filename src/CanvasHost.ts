@@ -54,6 +54,10 @@ export class CanvasHost extends Context.Service<
   }
 >()("@neolectron/effect-ui-canvas/CanvasHost") {}
 
+/**
+ * A surface of `width` × `height` pixels with the canvas host on it, for
+ * `mount`. `maxRects` caps the damage rectangles of one commit (4 by default).
+ */
 export const layer = (options: {
   readonly width: number
   readonly height: number
@@ -92,12 +96,13 @@ export const layer = (options: {
         return at === root
       }
 
-      /** Only `text` and `image` are measured; text elsewhere, such as the empty node a blank view leaves, isn't drawn. */
+      /** The element's own paint changed: drop its bitmap, repaint its box. */
       const repaint = (element: Element) => {
         element.raster = undefined
         dirty.add(element)
       }
 
+      /** Its size may have changed too. Only `text` and `image` are measured; text elsewhere, such as the empty node a blank view leaves, isn't drawn. */
       const remeasure = (element: Element) => {
         repaint(element)
         if (element.tag !== "text" && element.tag !== "image") return
