@@ -6,7 +6,7 @@
  */
 import { Effect, Layer, Stream } from "effect"
 import * as BrowserGraphics from "../../src/BrowserGraphics.ts"
-import { CanvasHost, type Frame, mount } from "../../src/CanvasHost.ts"
+import { CanvasHost, type Frame, layer, mount } from "../../src/CanvasHost.ts"
 import type { Rect } from "../../src/Rect.ts"
 import { Dashboard, height, width } from "../Dashboard.ts"
 
@@ -70,6 +70,6 @@ const program = Effect.gen(function* () {
 
 program.pipe(
   Effect.scoped,
-  Effect.provide(CanvasHost.layer({ width, height }).pipe(Layer.provide(BrowserGraphics.layer))),
+  Effect.provide(layer({ width, height }).pipe(Layer.provide(BrowserGraphics.layer))),
   Effect.runFork,
 )

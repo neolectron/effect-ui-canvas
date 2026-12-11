@@ -15,6 +15,8 @@ export class Element {
   parent: Element | undefined = undefined
   /** The box Yoga gave it at the last commit, in surface pixels; `undefined` until laid out. */
   box: Rect | undefined = undefined
+  /** Its box and every descendant's, together: what it can paint. */
+  bounds: Rect | undefined = undefined
   bitmap: Bitmap | undefined = undefined
   path: Path | undefined = undefined
   /** Its own paint, for an element with anti-aliased geometry, until its paint or size changes. */

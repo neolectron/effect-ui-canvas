@@ -52,303 +52,303 @@ export class CanvasHost extends Context.Service<
      */
     readonly pointer: (type: "pointerdown" | "pointerup", x: number, y: number) => boolean
   }
->()("@neolectron/effect-ui-canvas/CanvasHost") {
-  /**
-   * A surface of `width` × `height` pixels with the canvas host on it.
-   * `maxRects` caps the damage rectangles of one commit (4 by default).
-   */
-  static readonly layer = (options: {
-    readonly width: number
-    readonly height: number
-    readonly maxRects?: number | undefined
-  }): Layer.Layer<CanvasHost | Renderer.Renderer | Canvas.Host, never, Graphics> =>
-    Layer.effectContext(
-      Effect.gen(function* () {
-        const graphics = yield* Graphics
-        const context = yield* Effect.context<never>()
-        const { width, height } = options
-        const maxRects = options.maxRects ?? 4
-        const bounds: Rect.Rect = { x: 0, y: 0, width, height }
-        const surface = graphics.make(width, height)
-        const ctx = surface.context
-        const frames = yield* PubSub.unbounded<Frame>()
+>()("@neolectron/effect-ui-canvas/CanvasHost") {}
 
-        const root = new Element("surface", Layout.makeNode())
-        root.yoga.setWidth(width)
-        root.yoga.setHeight(height)
-        root.box = bounds
-        yield* Effect.addFinalizer(() => Effect.sync(() => root.yoga.freeRecursive()))
+export const layer = (options: {
+  readonly width: number
+  readonly height: number
+  readonly maxRects?: number | undefined
+}): Layer.Layer<CanvasHost | Renderer.Renderer | Canvas.Host, never, Graphics> =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const graphics = yield* Graphics
+      const context = yield* Effect.context<never>()
+      const { width, height } = options
+      const maxRects = options.maxRects ?? 4
+      const bounds: Rect.Rect = { x: 0, y: 0, width, height }
+      const surface = graphics.make(width, height)
+      const ctx = surface.context
+      const frames = yield* PubSub.unbounded<Frame>()
 
-        let layoutDirty = false
-        /** Elements whose own paint changed. */
-        const dirty = new Set<Element>()
-        /** Elements whose paint changed for everything inside them too. */
-        const dirtySubtrees = new Set<Element>()
-        /** Rectangles to repaint whatever the layout does, such as where a removed element was. */
-        const damage: Array<Rect.Rect> = []
-        const detached = new Set<Element>()
-        const decoded = new WeakMap<Uint8Array, Bitmap>()
+      const root = new Element("surface", Layout.makeNode())
+      root.yoga.setWidth(width)
+      root.yoga.setHeight(height)
+      root.box = bounds
+      yield* Effect.addFinalizer(() => Effect.sync(() => root.yoga.freeRecursive()))
 
-        const attached = (element: Element): boolean => {
-          let at: Element | undefined = element
-          while (at.parent !== undefined) at = at.parent
-          return at === root
+      let layoutDirty = false
+      /** Elements whose own paint changed. */
+      const dirty = new Set<Element>()
+      /** Elements whose paint changed for everything inside them too. */
+      const dirtySubtrees = new Set<Element>()
+      /** Rectangles to repaint whatever the layout does, such as where a removed element was. */
+      const damage: Array<Rect.Rect> = []
+      const detached = new Set<Element>()
+      const decoded = new WeakMap<Uint8Array, Bitmap>()
+
+      const attached = (element: Element): boolean => {
+        let at: Element | undefined = element
+        while (at.parent !== undefined) at = at.parent
+        return at === root
+      }
+
+      /** Only `text` and `image` are measured; text elsewhere, such as the empty node a blank view leaves, isn't drawn. */
+      const repaint = (element: Element) => {
+        element.raster = undefined
+        dirty.add(element)
+      }
+
+      const remeasure = (element: Element) => {
+        repaint(element)
+        if (element.tag !== "text" && element.tag !== "image") return
+        element.yoga.markDirty()
+        layoutDirty = true
+      }
+
+      const measureText = (element: Element) => (w: number, wMode: MeasureMode) => {
+        ctx.save()
+        ctx.font = Paint.fontOf(element.style)
+        const text = Math.ceil(ctx.measureText(textOf(element)).width)
+        ctx.restore()
+        return {
+          width: wMode === MeasureMode.Exactly ? w : wMode === MeasureMode.AtMost ? Math.min(text, w) : text,
+          height: Paint.lineHeightOf(element.style),
         }
+      }
 
-        /** Only `text` and `image` are measured; text elsewhere, such as the empty node a blank view leaves, isn't drawn. */
-        const repaint = (element: Element) => {
-          element.raster = undefined
-          dirty.add(element)
-        }
-
-        const remeasure = (element: Element) => {
-          repaint(element)
-          if (element.tag !== "text" && element.tag !== "image") return
-          element.yoga.markDirty()
-          layoutDirty = true
-        }
-
-        const measureText = (element: Element) => (w: number, wMode: MeasureMode) => {
-          ctx.save()
-          ctx.font = Paint.fontOf(element.style)
-          const text = Math.ceil(ctx.measureText(textOf(element)).width)
-          ctx.restore()
-          return {
-            width: wMode === MeasureMode.Exactly ? w : wMode === MeasureMode.AtMost ? Math.min(text, w) : text,
-            height: Paint.lineHeightOf(element.style),
-          }
-        }
-
-        /** Its own size, kept in proportion to a size the layout fixes, and shrunk to fit a maximum. */
-        const measureImage = (element: Element) => (w: number, wMode: MeasureMode, h: number, hMode: MeasureMode) => {
-          const image = element.bitmap
-          if (image === undefined) return { width: 0, height: 0 }
-          const ratio = image.width / image.height
-          const width = wMode === MeasureMode.Exactly ? w : hMode === MeasureMode.Exactly ? h * ratio : image.width
-          const height = hMode === MeasureMode.Exactly ? h : wMode === MeasureMode.Exactly ? w / ratio : image.height
-          const fit = Math.min(
-            1,
-            wMode === MeasureMode.AtMost ? w / width : 1,
-            hMode === MeasureMode.AtMost ? h / height : 1,
-          )
-          return { width: Math.round(width * fit), height: Math.round(height * fit) }
-        }
-
-        const setImage = (element: Element, src: unknown) => {
-          if (src instanceof Uint8Array) {
-            element.bitmap = decoded.get(src)
-            if (element.bitmap === undefined) {
-              Effect.runForkWith(context)(
-                graphics.decodeImage(src).pipe(
-                  Effect.tap((bitmap) =>
-                    Effect.sync(() => {
-                      decoded.set(src, bitmap)
-                      if (element.style.src !== src) return
-                      element.bitmap = bitmap
-                      remeasure(element)
-                      commit()
-                    }),
-                  ),
-                  Effect.catch((error) => Effect.logWarning("effect-ui-canvas: image decode failed", error)),
-                ),
-              )
-            }
-          } else {
-            element.bitmap = src as Bitmap | undefined
-          }
-          remeasure(element)
-        }
-
-        const detach = (node: Node) => {
-          const parent = node.parent
-          if (parent === undefined) return
-          parent.children.splice(parent.children.indexOf(node), 1)
-          node.parent = undefined
-          if (node._tag === "Element") {
-            parent.yoga.removeChild(node.yoga)
-            layoutDirty = true
-          } else {
-            remeasure(parent)
-          }
-        }
-
-        /** Lays out, finds every element whose box moved, and records old and new box as damage. */
-        const relayout = () => {
-          Layout.calculate(root.yoga, width, height)
-          const walk = (element: Element, x: number, y: number) => {
-            for (const child of element.children) {
-              if (child._tag !== "Element") continue
-              const l = child.yoga.getComputedLayout()
-              const box = { x: x + l.left, y: y + l.top, width: l.width, height: l.height }
-              if (child.box === undefined || !Rect.equals(child.box, box)) {
-                if (child.box?.width !== box.width || child.box.height !== box.height) child.raster = undefined
-                if (child.box !== undefined) damage.push(child.box)
-                damage.push(box)
-                child.box = box
-              }
-              walk(child, box.x, box.y)
-            }
-          }
-          walk(root, 0, 0)
-        }
-
-        const raster: Paint.Raster = (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box))
-
-        const commit = () => {
-          if (layoutDirty) relayout()
-          layoutDirty = false
-          for (const element of dirty) if (element.box !== undefined && attached(element)) damage.push(element.box)
-          for (const element of dirtySubtrees)
-            if (attached(element)) each(element, (e) => e.box !== undefined && damage.push(e.box))
-          dirty.clear()
-          dirtySubtrees.clear()
-          for (const element of detached) if (element.parent === undefined) element.yoga.freeRecursive()
-          detached.clear()
-          const rects = Rect.merge(damage, bounds, maxRects)
-          damage.length = 0
-          if (rects.length === 0) return
-          for (const rect of rects) Paint.repaint(ctx, root, rect, raster)
-          PubSub.publishUnsafe(frames, frameOf(rects))
-        }
-
-        const frameOf = (rects: ReadonlyArray<Rect.Rect>): Frame => ({
-          damage: rects,
-          patches: rects.map((rect) => ({
-            rect,
-            rgba: ctx.getImageData(rect.x, rect.y, rect.width, rect.height).data,
-          })),
-        })
-
-        const hit = (element: Element, x: number, y: number): Element | undefined => {
-          const box = element.box
-          if (box === undefined) return undefined
-          const inside = Rect.containsPoint(box, x, y)
-          if (element.style.overflow === "hidden" && !inside) return undefined
-          for (let i = element.children.length - 1; i >= 0; i--) {
-            const child = element.children[i]!
-            const found = child._tag === "Element" ? hit(child, x, y) : undefined
-            if (found !== undefined) return found
-          }
-          return inside ? element : undefined
-        }
-
-        /** The element from `start` up that handles `event`. */
-        const handlerOf = (start: Element | undefined, event: string): Element | undefined => {
-          for (let at = start; at !== undefined; at = at.parent) if (at.events?.handlers[event] !== undefined) return at
-          return undefined
-        }
-
-        const fire = (element: Element | undefined, event: string, payload: Canvas.PointerPayload): boolean => {
-          const events = element?.events
-          const handler = events?.handlers[event]
-          return events !== undefined && handler !== undefined && events.dispatch(event, handler, payload)
-        }
-
-        let pressed: Element | undefined
-        const pointer = (type: "pointerdown" | "pointerup", x: number, y: number): boolean => {
-          const target = hit(root, x, y)
-          const payload = { x, y }
-          if (type === "pointerdown") {
-            pressed = handlerOf(target, "click")
-            return fire(handlerOf(target, "pointerdown"), "pointerdown", payload)
-          }
-          const up = fire(handlerOf(target, "pointerup"), "pointerup", payload)
-          const clicked = handlerOf(target, "click")
-          const click = clicked !== undefined && clicked === pressed && fire(clicked, "click", payload)
-          pressed = undefined
-          return up || click
-        }
-
-        const host: Renderer.Host<Node> = {
-          createElement: (tag) => {
-            const element = new Element(tag, Layout.makeNode())
-            if (tag === "text") element.yoga.setMeasureFunc(measureText(element))
-            else if (tag === "image") element.yoga.setMeasureFunc(measureImage(element))
-            return element
-          },
-          createText: (text) => new Text(text),
-          setText: (node, text) => {
-            if (node._tag !== "Text" || node.text === text) return
-            node.text = text
-            if (node.parent !== undefined) remeasure(node.parent)
-          },
-          setAttr: () => {},
-          setProp: (node, name, value) => {
-            if (node._tag !== "Element" || Equal.equals(node.style[name], value)) return
-            if (value === undefined) delete node.style[name]
-            else node.style[name] = value
-            if (Layout.apply(node.yoga, name, value)) layoutDirty = true
-            if (name === "opacity" || name === "overflow") dirtySubtrees.add(node)
-            if (name === "src") setImage(node, value)
-            else if (name === "d") node.path = typeof value === "string" ? graphics.path(value) : undefined
-            else if (measureKeys.has(name) && node.tag === "text") remeasure(node)
-            repaint(node)
-          },
-          insertBefore: (parent, node, ref) => {
-            if (parent._tag !== "Element") return
-            detach(node)
-            const index = ref === undefined ? -1 : parent.children.indexOf(ref)
-            parent.children.splice(index < 0 ? parent.children.length : index, 0, node)
-            node.parent = parent
-            if (node._tag === "Text") {
-              remeasure(parent)
-              return
-            }
-            detached.delete(node)
-            let at = 0
-            for (const sibling of parent.children) {
-              if (sibling === node) break
-              if (sibling._tag === "Element") at++
-            }
-            parent.yoga.insertChild(node.yoga, at)
-            layoutDirty = true
-            // Painting order changed even if no box moves.
-            dirtySubtrees.add(node)
-          },
-          remove: (node) => {
-            if (node._tag === "Element") {
-              each(node, (element) => {
-                if (element.box !== undefined) damage.push(element.box)
-                element.box = undefined
-              })
-              detached.add(node)
-            }
-            detach(node)
-          },
-          parentOf: (node) => node.parent,
-          nextOf: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1],
-          setEvents: (node, handlers, dispatch) => {
-            if (node._tag === "Element") node.events = { handlers, dispatch }
-          },
-          elements: [Canvas.name],
-          controlled: new Set(),
-          runsMounts: false,
-          commit,
-        }
-
-        const service: CanvasHost["Service"] = {
-          root,
-          surface,
-          // Subscribed before the surface is read, so no commit falls between them.
-          frames: Stream.unwrap(
-            Effect.map(PubSub.subscribe(frames), (subscription) =>
-              Stream.concat(Stream.make(frameOf([bounds])), Stream.fromSubscription(subscription)),
-            ),
-          ),
-          snapshot: Effect.sync(() => ctx.getImageData(0, 0, width, height).data),
-          png: surface.png,
-          pointer,
-        }
-
-        return Context.make(CanvasHost, service).pipe(
-          Context.add(Renderer.Renderer, { host }),
-          Context.add(Canvas.Host, { box: (element: Element) => element.box }),
+      /** Its own size, kept in proportion to a size the layout fixes, and shrunk to fit a maximum. */
+      const measureImage = (element: Element) => (w: number, wMode: MeasureMode, h: number, hMode: MeasureMode) => {
+        const image = element.bitmap
+        if (image === undefined) return { width: 0, height: 0 }
+        const ratio = image.width / image.height
+        const width = wMode === MeasureMode.Exactly ? w : hMode === MeasureMode.Exactly ? h * ratio : image.width
+        const height = hMode === MeasureMode.Exactly ? h : wMode === MeasureMode.Exactly ? w / ratio : image.height
+        const fit = Math.min(
+          1,
+          wMode === MeasureMode.AtMost ? w / width : 1,
+          hMode === MeasureMode.AtMost ? h / height : 1,
         )
-      }),
-    )
-}
+        return { width: Math.round(width * fit), height: Math.round(height * fit) }
+      }
 
-/** Mounts a canvas component on the `CanvasHost` for the life of the current Scope. */
+      const setImage = (element: Element, src: unknown) => {
+        if (src instanceof Uint8Array) {
+          element.bitmap = decoded.get(src)
+          if (element.bitmap === undefined) {
+            Effect.runForkWith(context)(
+              graphics.decodeImage(src).pipe(
+                Effect.tap((bitmap) =>
+                  Effect.sync(() => {
+                    decoded.set(src, bitmap)
+                    if (element.style.src !== src) return
+                    element.bitmap = bitmap
+                    remeasure(element)
+                    commit()
+                  }),
+                ),
+                Effect.catch((error) => Effect.logWarning("effect-ui-canvas: image decode failed", error)),
+              ),
+            )
+          }
+        } else {
+          element.bitmap = src as Bitmap | undefined
+        }
+        remeasure(element)
+      }
+
+      const detach = (node: Node) => {
+        const parent = node.parent
+        if (parent === undefined) return
+        parent.children.splice(parent.children.indexOf(node), 1)
+        node.parent = undefined
+        if (node._tag === "Element") {
+          parent.yoga.removeChild(node.yoga)
+          layoutDirty = true
+        } else {
+          remeasure(parent)
+        }
+      }
+
+      /** Lays out, finds every element whose box moved, and records old and new box as damage. */
+      const relayout = () => {
+        Layout.calculate(root.yoga, width, height)
+        /** Records moved boxes, and returns the element's bounds. */
+        const walk = (element: Element, x: number, y: number): Rect.Rect => {
+          let bounds = element.box!
+          for (const child of element.children) {
+            if (child._tag !== "Element") continue
+            const l = child.yoga.getComputedLayout()
+            const box = { x: x + l.left, y: y + l.top, width: l.width, height: l.height }
+            if (child.box === undefined || !Rect.equals(child.box, box)) {
+              if (child.box?.width !== box.width || child.box.height !== box.height) child.raster = undefined
+              if (child.box !== undefined) damage.push(child.box)
+              damage.push(box)
+              child.box = box
+            }
+            bounds = Rect.union(bounds, walk(child, box.x, box.y))
+          }
+          element.bounds = bounds
+          return bounds
+        }
+        walk(root, 0, 0)
+      }
+
+      const raster: Paint.Raster = (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box))
+
+      const commit = () => {
+        if (layoutDirty) relayout()
+        layoutDirty = false
+        for (const element of dirty) if (element.box !== undefined && attached(element)) damage.push(element.box)
+        for (const element of dirtySubtrees)
+          if (attached(element)) each(element, (e) => e.box !== undefined && damage.push(e.box))
+        dirty.clear()
+        dirtySubtrees.clear()
+        for (const element of detached) if (element.parent === undefined) element.yoga.freeRecursive()
+        detached.clear()
+        const rects = Rect.merge(damage, bounds, maxRects)
+        damage.length = 0
+        if (rects.length === 0) return
+        for (const rect of rects) Paint.repaint(ctx, root, rect, raster)
+        PubSub.publishUnsafe(frames, frameOf(rects))
+      }
+
+      const frameOf = (rects: ReadonlyArray<Rect.Rect>): Frame => ({
+        damage: rects,
+        patches: rects.map((rect) => ({
+          rect,
+          rgba: ctx.getImageData(rect.x, rect.y, rect.width, rect.height).data,
+        })),
+      })
+
+      const hit = (element: Element, x: number, y: number): Element | undefined => {
+        const box = element.box
+        if (box === undefined) return undefined
+        const inside = Rect.containsPoint(box, x, y)
+        if (element.style.overflow === "hidden" && !inside) return undefined
+        for (let i = element.children.length - 1; i >= 0; i--) {
+          const child = element.children[i]!
+          const found = child._tag === "Element" ? hit(child, x, y) : undefined
+          if (found !== undefined) return found
+        }
+        return inside ? element : undefined
+      }
+
+      /** The element from `start` up that handles `event`. */
+      const handlerOf = (start: Element | undefined, event: string): Element | undefined => {
+        for (let at = start; at !== undefined; at = at.parent) if (at.events?.handlers[event] !== undefined) return at
+        return undefined
+      }
+
+      const fire = (element: Element | undefined, event: string, payload: Canvas.PointerPayload): boolean => {
+        const events = element?.events
+        const handler = events?.handlers[event]
+        return events !== undefined && handler !== undefined && events.dispatch(event, handler, payload)
+      }
+
+      let pressed: Element | undefined
+      const pointer = (type: "pointerdown" | "pointerup", x: number, y: number): boolean => {
+        const target = hit(root, x, y)
+        const payload = { x, y }
+        if (type === "pointerdown") {
+          pressed = handlerOf(target, "click")
+          return fire(handlerOf(target, "pointerdown"), "pointerdown", payload)
+        }
+        const up = fire(handlerOf(target, "pointerup"), "pointerup", payload)
+        const clicked = handlerOf(target, "click")
+        const click = clicked !== undefined && clicked === pressed && fire(clicked, "click", payload)
+        pressed = undefined
+        return up || click
+      }
+
+      const host: Renderer.Host<Node> = {
+        createElement: (tag) => {
+          const element = new Element(tag, Layout.makeNode())
+          if (tag === "text") element.yoga.setMeasureFunc(measureText(element))
+          else if (tag === "image") element.yoga.setMeasureFunc(measureImage(element))
+          return element
+        },
+        createText: (text) => new Text(text),
+        setText: (node, text) => {
+          if (node._tag !== "Text" || node.text === text) return
+          node.text = text
+          if (node.parent !== undefined) remeasure(node.parent)
+        },
+        setAttr: () => {},
+        setProp: (node, name, value) => {
+          if (node._tag !== "Element" || Equal.equals(node.style[name], value)) return
+          if (value === undefined) delete node.style[name]
+          else node.style[name] = value
+          if (Layout.apply(node.yoga, name, value)) layoutDirty = true
+          if (name === "opacity" || name === "overflow") dirtySubtrees.add(node)
+          if (name === "src") setImage(node, value)
+          else if (name === "d") node.path = typeof value === "string" ? graphics.path(value) : undefined
+          else if (measureKeys.has(name) && node.tag === "text") remeasure(node)
+          repaint(node)
+        },
+        insertBefore: (parent, node, ref) => {
+          if (parent._tag !== "Element") return
+          detach(node)
+          const index = ref === undefined ? -1 : parent.children.indexOf(ref)
+          parent.children.splice(index < 0 ? parent.children.length : index, 0, node)
+          node.parent = parent
+          if (node._tag === "Text") {
+            remeasure(parent)
+            return
+          }
+          detached.delete(node)
+          let at = 0
+          for (const sibling of parent.children) {
+            if (sibling === node) break
+            if (sibling._tag === "Element") at++
+          }
+          parent.yoga.insertChild(node.yoga, at)
+          layoutDirty = true
+          // Painting order changed even if no box moves.
+          dirtySubtrees.add(node)
+        },
+        remove: (node) => {
+          if (node._tag === "Element") {
+            each(node, (element) => {
+              if (element.box !== undefined) damage.push(element.box)
+              element.box = undefined
+            })
+            detached.add(node)
+          }
+          detach(node)
+        },
+        parentOf: (node) => node.parent,
+        nextOf: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1],
+        setEvents: (node, handlers, dispatch) => {
+          if (node._tag === "Element") node.events = { handlers, dispatch }
+        },
+        elements: [Canvas.name],
+        controlled: new Set(),
+        runsMounts: false,
+        commit,
+      }
+
+      const service: CanvasHost["Service"] = {
+        root,
+        surface,
+        // Subscribed before the surface is read, so no commit falls between them.
+        frames: Stream.unwrap(
+          Effect.map(PubSub.subscribe(frames), (subscription) =>
+            Stream.concat(Stream.make(frameOf([bounds])), Stream.fromSubscription(subscription)),
+          ),
+        ),
+        snapshot: Effect.sync(() => ctx.getImageData(0, 0, width, height).data),
+        png: surface.png,
+        pointer,
+      }
+
+      return Context.make(CanvasHost, service).pipe(
+        Context.add(Renderer.Renderer, { host }),
+        Context.add(Canvas.Host, { box: (element: Element) => element.box }),
+      )
+    }),
+  )
+
+/** Mounts a canvas component on the `CanvasHost` surface for the life of the current Scope. */
 export const mount: <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements>(
   component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
   props: Component.PropsInput<Props, never, never>,

@@ -1,5 +1,5 @@
 import { Effect, Layer, Stream } from "effect"
-import { CanvasHost, type Frame, mount } from "../CanvasHost.ts"
+import { CanvasHost, type Frame, layer as canvasLayer, mount } from "../CanvasHost.ts"
 import { Graphics } from "../Graphics.ts"
 import * as NodeGraphics from "../NodeGraphics.ts"
 import * as Paint from "../Paint.ts"
@@ -8,7 +8,7 @@ import { Message, Scene, type SceneNode } from "./Scene.ts"
 
 /** A canvas host on a `width` × `height` Skia surface, with `Graphics` for fresh surfaces. */
 export const layer = (width: number, height: number, maxRects?: number) =>
-  CanvasHost.layer({ width, height, maxRects }).pipe(Layer.provideMerge(NodeGraphics.layer()))
+  canvasLayer({ width, height, maxRects }).pipe(Layer.provideMerge(NodeGraphics.layer()))
 
 /** Lets the renderer flush what the last messages changed. */
 export const settle = Effect.sleep("2 millis")

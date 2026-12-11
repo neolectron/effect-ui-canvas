@@ -179,6 +179,9 @@ importers:
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(effect@4.2.0)(vitest@5.1.0(@types/node@24.10.1)(vite@8.3.8(@types/node@24.10.1)))
+      '@napi-rs/canvas':
+        specifier: 1.2.1
+        version: 1.2.1
       '@types/node':
         specifier: 24.10.1
         version: 24.10.1
@@ -200,10 +203,6 @@ importers:
       vitest:
         specifier: 5.1.0
         version: 5.1.0(@types/node@24.10.1)(vite@8.3.8(@types/node@24.10.1))
-    optionalDependencies:
-      '@napi-rs/canvas':
-        specifier: 1.2.1
-        version: 1.2.1
 
 packages:
 
@@ -1212,7 +1211,6 @@ snapshots:
       '@napi-rs/canvas-linux-x64-musl': 1.2.1
       '@napi-rs/canvas-win32-arm64-msvc': 1.2.1
       '@napi-rs/canvas-win32-x64-msvc': 1.2.1
-    optional: true
 
   '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
     dependencies:

@@ -7,7 +7,7 @@
  */
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Console, Effect, FileSystem, Layer, Stream } from "effect"
-import { CanvasHost, mount } from "../../src/CanvasHost.ts"
+import { CanvasHost, layer, mount } from "../../src/CanvasHost.ts"
 import * as NodeGraphics from "../../src/NodeGraphics.ts"
 import { Dashboard, height, width } from "../Dashboard.ts"
 
@@ -42,7 +42,7 @@ const program = Effect.gen(function* () {
 program.pipe(
   Effect.scoped,
   Effect.provide(
-    Layer.mergeAll(CanvasHost.layer({ width, height }).pipe(Layer.provide(NodeGraphics.layer())), NodeServices.layer),
+    Layer.mergeAll(layer({ width, height }).pipe(Layer.provide(NodeGraphics.layer())), NodeServices.layer),
   ),
   NodeRuntime.runMain,
 )

@@ -195,7 +195,8 @@ export type Raster = (element: Element, box: Rect.Rect) => Surface
 
 const paintElement = (ctx: Context2D, element: Element, clip: Rect.Rect, alpha: number, raster: Raster): void => {
   const box = element.box
-  if (box === undefined) return
+  // Nothing it or its descendants paint reaches the area.
+  if (box === undefined || (element.bounds !== undefined && !Rect.intersects(element.bounds, clip))) return
   const opacity = alpha * ((element.style.opacity as number | undefined) ?? 1)
   if (opacity <= 0) return
   if (Rect.intersects(box, clip)) {
