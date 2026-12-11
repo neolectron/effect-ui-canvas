@@ -116,21 +116,19 @@ export const Dashboard = Canvas.component({ name: "Dashboard", model: Model, mes
   view: (h, model) => {
     const t = model.ticks
     return h.box.style({ width, height, padding: 20, gap: 16, background: palette.page }).children(
-      h.box
-        .style({ flexDirection: "row", alignItems: "center", gap: 10, height: 40 })
-        .children(
-          h.path.style({
-            width: 24,
-            height: 24,
-            d: heart,
-            viewBox: [0, 0, 24, 24],
-            fill: t % 4 < 2 ? palette.hot : "#7f1d1d",
-          }),
-          h.text
-            .style({ color: palette.text, fontSize: 22, fontWeight: "bold", flexGrow: 1 })
-            .children("effect-ui-canvas"),
-          h.text.style({ color: palette.accent, fontSize: 28, fontWeight: "bold" }).children(clock(model.now)),
-        ),
+      h.box.style({ flexDirection: "row", alignItems: "center", gap: 10, height: 40 }).children(
+        h.path.style({
+          width: 24,
+          height: 24,
+          d: heart,
+          viewBox: [0, 0, 24, 24],
+          fill: t % 4 < 2 ? palette.hot : "#7f1d1d",
+        }),
+        h.text
+          .style({ color: palette.text, fontSize: 22, fontWeight: "bold", flexGrow: 1 })
+          .children("effect-ui-canvas"),
+        h.text.style({ color: palette.accent, fontSize: 28, fontWeight: "bold" }).children(clock(model.now)),
+      ),
       h.box.style({ flexDirection: "row", gap: 16 }).children(
         card(h, "Ticks", String(t), palette.text),
         card(h, "Uptime (s)", String(Math.floor(t / 4)), palette.text),
