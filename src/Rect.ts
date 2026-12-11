@@ -61,28 +61,46 @@ export const snap = (r: Rect): Rect => {
   }
 }
 
+/** The pixels a union paints that neither rectangle needed. */
+const waste = (a: Rect, b: Rect): number => area(union(a, b)) - area(a) - area(b) + area(intersection(a, b))
+
+/** Joins rectangles, cheapest first, until there are at most `max` and no pair is free to join. */
+const agglomerate = (rects: Array<Rect>, max: number): void => {
+  while (rects.length > 1) {
+    let best = Infinity
+    let bi = 0
+    let bj = 1
+    for (let i = 0; i < rects.length; i++)
+      for (let j = i + 1; j < rects.length; j++) {
+        const cost = waste(rects[i]!, rects[j]!)
+        if (cost < best) {
+          best = cost
+          bi = i
+          bj = j
+        }
+      }
+    if (rects.length <= max && best > 0) return
+    rects[bi] = union(rects[bi]!, rects[bj]!)
+    rects.splice(bj, 1)
+  }
+}
+
 /**
  * Merges damage into at most `max` rectangles that cover it, clipped to
- * `bounds`. Each rectangle joins the one whose area grows least (Slint's
- * partial renderer); rectangles whose union costs no more than both apart
- * are merged (LVGL). When the result covers most of the surface, the whole
- * surface is cheaper to repaint in one go.
+ * `bounds`. Rectangles are first gathered into a few more than `max`, each
+ * joining the one whose area grows least (Slint's partial renderer); then
+ * the pair whose union wastes the fewest pixels is joined, again and again,
+ * until `max` are left and no join is free (LVGL joins when the union costs
+ * no more than both). When the result covers most of the surface, the
+ * whole surface is cheaper to repaint in one go.
  */
 export const merge = (rects: Iterable<Rect>, bounds: Rect, max: number): Array<Rect> => {
+  const working = max * 4
   const out: Array<Rect> = []
   for (const raw of rects) {
-    let rect = intersection(snap(raw), bounds)
-    if (isEmpty(rect)) continue
-    if (out.some((existing) => contains(existing, rect))) continue
-    // Absorb neighbours that are cheaper to paint together.
-    for (let i = out.length - 1; i >= 0; i--) {
-      const joined = union(out[i]!, rect)
-      if (area(joined) <= area(out[i]!) + area(rect)) {
-        rect = joined
-        out.splice(i, 1)
-      }
-    }
-    if (out.length < max) {
+    const rect = intersection(snap(raw), bounds)
+    if (isEmpty(rect) || out.some((existing) => contains(existing, rect))) continue
+    if (out.length < working) {
       out.push(rect)
       continue
     }
@@ -97,6 +115,7 @@ export const merge = (rects: Iterable<Rect>, bounds: Rect, max: number): Array<R
     }
     out[best] = union(out[best]!, rect)
   }
+  agglomerate(out, max)
   const total = out.reduce((sum, r) => sum + area(r), 0)
-  return total >= area(bounds) * 0.75 ? (out.length === 0 ? [] : [bounds]) : out
+  return out.length > 0 && total >= area(bounds) * 0.75 ? [bounds] : out
 }
