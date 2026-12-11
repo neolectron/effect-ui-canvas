@@ -31,32 +31,39 @@ export const pixel = (rgba: Uint8ClampedArray, width: number, x: number, y: numb
   return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
 }
 
-/**
- * Mounts `Scene` with `scene` and collects every frame. `next` waits for the
- * renderer, then returns the frames since the last call.
- */
-export const mountScene = Effect.fnUntraced(function* (scene: SceneNode) {
+/** Collects every frame the host publishes; `take` waits for the renderer, then returns the frames since the last call. */
+export const watchFrames = Effect.gen(function* () {
   const host = yield* CanvasHost
   const frames: Array<Frame> = []
   yield* host.frames.pipe(
     Stream.runForEach((frame) => Effect.sync(() => frames.push(frame))),
     Effect.forkScoped,
   )
+  yield* settle
+  return { take: Effect.map(settle, () => frames.splice(0)) }
+})
+
+/**
+ * Mounts `Scene` with `scene` and collects every frame from then on. `next`
+ * waits for the renderer, then returns the frames since the last call.
+ */
+export const mountScene = Effect.fnUntraced(function* (scene: SceneNode) {
+  const host = yield* CanvasHost
+  const { take } = yield* watchFrames
   const root = yield* mount(Scene, { scene })
-  const next = Effect.map(settle, () => frames.splice(0))
-  yield* next
+  yield* take
   return {
     host,
     root,
-    next,
+    next: take,
     set: (scene: SceneNode) =>
       Effect.andThen(
         Effect.sync(() => root.send(Message.Set({ scene }))),
-        next,
+        take,
       ),
     /** The element at `path` of child indexes from the scene's root element. */
     at: (...path: ReadonlyArray<number>): Element => {
-      let element = host.root.children[0] as Element
+      let element = host.root.children.find((c) => c._tag === "Element") as Element
       for (const index of path) element = element.children.filter((c) => c._tag === "Element")[index] as Element
       return element
     },

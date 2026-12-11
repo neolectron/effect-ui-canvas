@@ -1,3 +1,4 @@
+// oxlint-disable typescript/no-explicit-any -- effect/ui's builder and handler generics are invariant; its own vocabularies (Html, OpenTui) write "any builder" with any.
 import type { Renderer, View } from "effect/ui"
 import type { Path, Surface } from "./Graphics.ts"
 import type { YogaNode } from "./Layout.ts"

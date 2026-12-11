@@ -2,6 +2,7 @@
  * The canvas vocabulary for effect/ui: `box`, `text`, `image` and `path`,
  * styled with typed `.style({...})` and painted by `CanvasHost`.
  */
+// oxlint-disable typescript/no-explicit-any -- effect/ui's builder and handler generics are invariant; its own vocabularies (Html, OpenTui) write "any builder" with any.
 import { Context, Schema } from "effect"
 import { Component, Renderer, View } from "effect/ui"
 import type { Rect } from "./Rect.ts"

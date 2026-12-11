@@ -1,9 +1,10 @@
+// oxlint-disable typescript/no-explicit-any -- effect/ui's builder and handler generics are invariant; its own vocabularies (Html, OpenTui) write "any builder" with any.
 import { Schema } from "effect"
 import { UiSchema, type View } from "effect/ui"
 import * as Canvas from "../Canvas.ts"
 import type { BoxStyle, ImageStyle, PathStyle, TextStyle } from "../Style.ts"
 
-// oxlint-disable-next-line -- a recursive shape: Schema.suspend needs its type spelled out once.
+// A recursive shape: Schema.suspend needs its type spelled out once.
 export interface SceneNode {
   readonly key: string
   readonly tag: "box" | "text" | "image" | "path"

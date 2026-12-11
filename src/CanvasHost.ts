@@ -5,6 +5,7 @@
  * out if it must, turns the marks into damage rectangles, repaints only
  * those, and publishes them as a `Frame`.
  */
+// oxlint-disable typescript/no-explicit-any -- effect/ui's builder and handler generics are invariant; its own vocabularies (Html, OpenTui) write "any builder" with any.
 import { Context, Effect, Equal, Layer, PubSub, Schema, type Scope, Stream } from "effect"
 import { type Component, Renderer, type View } from "effect/ui"
 import { MeasureMode } from "yoga-layout"
@@ -118,14 +119,19 @@ export class CanvasHost extends Context.Service<
           }
         }
 
+        /** Its own size, kept in proportion to a size the layout fixes, and shrunk to fit a maximum. */
         const measureImage = (element: Element) => (w: number, wMode: MeasureMode, h: number, hMode: MeasureMode) => {
           const image = element.bitmap
           if (image === undefined) return { width: 0, height: 0 }
-          const scale = Math.min(
-            wMode === MeasureMode.Undefined ? 1 : w / image.width,
-            hMode === MeasureMode.Undefined ? 1 : h / image.height,
+          const ratio = image.width / image.height
+          const width = wMode === MeasureMode.Exactly ? w : hMode === MeasureMode.Exactly ? h * ratio : image.width
+          const height = hMode === MeasureMode.Exactly ? h : wMode === MeasureMode.Exactly ? w / ratio : image.height
+          const fit = Math.min(
+            1,
+            wMode === MeasureMode.AtMost ? w / width : 1,
+            hMode === MeasureMode.AtMost ? h / height : 1,
           )
-          return { width: Math.round(image.width * scale), height: Math.round(image.height * scale) }
+          return { width: Math.round(width * fit), height: Math.round(height * fit) }
         }
 
         const setImage = (element: Element, src: unknown) => {

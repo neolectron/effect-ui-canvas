@@ -23,7 +23,6 @@ const words = ["CPU", "42%", "a much longer label that overflows", "∑ 12.5 GB"
 const generator = (random: () => number, bitmap: unknown) => {
   const int = (min: number, max: number) => min + Math.floor(random() * (max - min + 1))
   const pick = <A>(values: ReadonlyArray<A>): A => values[Math.floor(random() * values.length)]!
-  const chance = (p: number) => random() < p
   let next = 0
   const key = () => `n${next++}`
 
