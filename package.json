@@ -1,0 +1,50 @@
+{
+  "name": "@neolectron/effect-ui-canvas",
+  "version": "0.1.0",
+  "description": "An effect/ui renderer that paints straight to pixels, with damage tracking",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.9.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/NodeGraphics.ts",
+    "./browser": "./src/BrowserGraphics.ts"
+  },
+  "scripts": {
+    "dev": "vite examples/browser",
+    "build:example": "vite build examples/browser",
+    "example:node": "node examples/node/main.ts",
+    "bench": "node bench/bench.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "test": "vitest run",
+    "check": "pnpm typecheck && pnpm lint && pnpm format && pnpm test",
+    "prepare": "effect-tsgo patch --typescript --no-oxlint"
+  },
+  "peerDependencies": {
+    "effect": "4.2.0"
+  },
+  "dependencies": {
+    "yoga-layout": "3.2.1"
+  },
+  "optionalDependencies": {
+    "@napi-rs/canvas": "1.2.1"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "4.2.0",
+    "@effect/tsgo": "0.70.0",
+    "@effect/vitest": "4.2.0",
+    "@types/node": "24.10.1",
+    "effect": "4.2.0",
+    "oxlint": "1.93.0",
+    "prettier": "3.10.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0"
+  }
+}

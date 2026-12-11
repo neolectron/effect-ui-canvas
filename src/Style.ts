@@ -1,0 +1,124 @@
+import { Schema } from "effect"
+
+/** A length in pixels, a percentage of the parent, or `"auto"`. */
+export const Length = Schema.Union([
+  Schema.Number,
+  Schema.Literal("auto"),
+  Schema.TemplateLiteral([Schema.Number, "%"]),
+])
+export type Length = typeof Length.Type
+
+/** Any CSS colour string the 2D context understands, such as `#1e293b` or `rgb(0 0 0 / 50%)`. */
+export const Color = Schema.String
+
+/** A linear gradient: `angle` in degrees as in CSS (0 = to top, 90 = to right), stops at 0..1. */
+export const LinearGradient = Schema.Struct({
+  angle: Schema.Number,
+  stops: Schema.Array(Schema.Tuple([Schema.Number, Color])),
+})
+export type LinearGradient = typeof LinearGradient.Type
+
+/** Spacing for padding and margin: all sides, or `[vertical, horizontal]`, or `[top, right, bottom, left]`. */
+export const Spacing = Schema.Union([
+  Schema.Number,
+  Schema.Tuple([Schema.Number, Schema.Number]),
+  Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number]),
+])
+export type Spacing = typeof Spacing.Type
+
+const Align = Schema.Literals(["auto", "flex-start", "center", "flex-end", "stretch", "baseline"])
+
+/** The flexbox properties, laid out by Yoga. Yoga's defaults apply: `flexDirection: "column"`, `flexShrink: 0`. */
+export const LayoutStyle = Schema.Struct({
+  width: Schema.optional(Length),
+  height: Schema.optional(Length),
+  minWidth: Schema.optional(Length),
+  minHeight: Schema.optional(Length),
+  maxWidth: Schema.optional(Length),
+  maxHeight: Schema.optional(Length),
+  flexDirection: Schema.optional(Schema.Literals(["row", "column", "row-reverse", "column-reverse"])),
+  flexWrap: Schema.optional(Schema.Literals(["nowrap", "wrap"])),
+  flexGrow: Schema.optional(Schema.Number),
+  flexShrink: Schema.optional(Schema.Number),
+  flexBasis: Schema.optional(Length),
+  gap: Schema.optional(Schema.Number),
+  padding: Schema.optional(Spacing),
+  margin: Schema.optional(Spacing),
+  alignItems: Schema.optional(Align),
+  alignSelf: Schema.optional(Align),
+  justifyContent: Schema.optional(
+    Schema.Literals(["flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly"]),
+  ),
+  position: Schema.optional(Schema.Literals(["relative", "absolute"])),
+  top: Schema.optional(Schema.Number),
+  right: Schema.optional(Schema.Number),
+  bottom: Schema.optional(Schema.Number),
+  left: Schema.optional(Schema.Number),
+  overflow: Schema.optional(Schema.Literals(["visible", "hidden"])),
+  /** Insets the content like CSS `border-width`, and is drawn inside the box. */
+  borderWidth: Schema.optional(Schema.Number),
+})
+export type LayoutStyle = typeof LayoutStyle.Type
+
+/** What a box paints. Every element paints only inside its own box. */
+export const BoxPaint = Schema.Struct({
+  background: Schema.optional(Schema.Union([Color, LinearGradient])),
+  borderRadius: Schema.optional(Schema.Number),
+  borderColor: Schema.optional(Color),
+  /** Multiplies the alpha of the element and everything inside it. */
+  opacity: Schema.optional(Schema.Number),
+})
+export type BoxPaint = typeof BoxPaint.Type
+
+/** Single-line text. It never wraps; it ends in `…` when `ellipsis` is set and it doesn't fit. */
+export const TextPaint = Schema.Struct({
+  color: Schema.optional(Color),
+  fontSize: Schema.optional(Schema.Number),
+  fontWeight: Schema.optional(Schema.Union([Schema.Number, Schema.Literals(["normal", "bold"])])),
+  fontFamily: Schema.optional(Schema.String),
+  lineHeight: Schema.optional(Schema.Number),
+  textAlign: Schema.optional(Schema.Literals(["left", "center", "right"])),
+  ellipsis: Schema.optional(Schema.Boolean),
+})
+export type TextPaint = typeof TextPaint.Type
+
+/** A decoded image, as `Graphics.decodeImage` returns it. */
+export interface Bitmap {
+  readonly width: number
+  readonly height: number
+}
+
+export const ImagePaint = Schema.Struct({
+  /** Encoded bytes (PNG, JPEG, WebP), decoded once per array, or an already decoded image. */
+  src: Schema.optional(
+    Schema.Union([
+      Schema.Uint8Array,
+      Schema.declare((u): u is Bitmap => typeof u === "object" && u !== null && "width" in u && "height" in u),
+    ]),
+  ),
+  fit: Schema.optional(Schema.Literals(["contain", "cover", "fill"])),
+})
+export type ImagePaint = typeof ImagePaint.Type
+
+export const PathPaint = Schema.Struct({
+  /** SVG path data. */
+  d: Schema.optional(Schema.String),
+  /** `[minX, minY, width, height]`: the path is scaled to fit the box, centred, as SVG's default `xMidYMid meet`. */
+  viewBox: Schema.optional(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number])),
+  fill: Schema.optional(Color),
+  stroke: Schema.optional(Color),
+  /** In viewBox units. */
+  strokeWidth: Schema.optional(Schema.Number),
+  lineCap: Schema.optional(Schema.Literals(["butt", "round", "square"])),
+  lineJoin: Schema.optional(Schema.Literals(["miter", "round", "bevel"])),
+})
+export type PathPaint = typeof PathPaint.Type
+
+export const BoxStyle = Schema.Struct({ ...LayoutStyle.fields, ...BoxPaint.fields })
+export type BoxStyle = typeof BoxStyle.Type
+export const TextStyle = Schema.Struct({ ...LayoutStyle.fields, ...BoxPaint.fields, ...TextPaint.fields })
+export type TextStyle = typeof TextStyle.Type
+export const ImageStyle = Schema.Struct({ ...LayoutStyle.fields, ...BoxPaint.fields, ...ImagePaint.fields })
+export type ImageStyle = typeof ImageStyle.Type
+export const PathStyle = Schema.Struct({ ...LayoutStyle.fields, ...BoxPaint.fields, ...PathPaint.fields })
+export type PathStyle = typeof PathStyle.Type

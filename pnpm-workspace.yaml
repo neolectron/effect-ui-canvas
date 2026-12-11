@@ -1,0 +1,8 @@
+# Each pin here was newer than pnpm's minimum release age when it was taken.
+minimumReleaseAgeExclude:
+  - "effect@4.2.0"
+  - "@effect/vitest@4.2.0"
+  - "@effect/platform-node@4.2.0"
+  - "@effect/platform-node-shared@4.2.0"
+onlyBuiltDependencies:
+  - "@effect/tsgo"
