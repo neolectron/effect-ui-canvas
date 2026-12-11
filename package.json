@@ -28,7 +28,7 @@
   },
   "peerDependencies": {
     "@napi-rs/canvas": "^1.2.1",
-    "effect": "4.2.0"
+    "effect": "4.2.x"
   },
   "dependencies": {
     "yoga-layout": "3.2.1"
