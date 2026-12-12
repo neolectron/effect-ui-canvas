@@ -46,7 +46,7 @@ const paintText = (ctx: Context2D, element: Element, content: Rect.Rect) => {
   if (lines.length === 0) return
   const lineHeight = TextLayout.lineHeightOf(style)
   ctx.font = TextLayout.fontOf(style)
-  ctx.letterSpacing = TextLayout.letterSpacingOf(style)
+  ctx.letterSpacing = `${TextLayout.letterSpacingOf(style)}px`
   ctx.fillStyle = (style.color as string | undefined) ?? "black"
   ctx.textBaseline = "middle"
   ctx.textAlign = "left"

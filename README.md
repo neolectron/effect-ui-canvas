@@ -72,8 +72,8 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
     siblings, below).
   - states: `hover: {...}` and `active: {...}` take paint (`background`, `borderColor`, `borderRadius`,
     `opacity`, `color`, `fill`, `stroke`) shown while the pointer is over the element or presses it.
-  - text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `lineHeight` (`1.5` × `fontSize`, or `"20px"`),
-    `letterSpacing` (pixels), `textAlign`, `whiteSpace: "normal" | "nowrap" | "pre-wrap"`, `maxLines`.
+  - text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `lineHeight` (`1.5` × `fontSize`, `"20px"` or
+    `"normal"`), `letterSpacing` (pixels, or `"0.05em"`), `textAlign`, `whiteSpace: "normal" | "nowrap" | "pre-wrap"`, `maxLines`.
   - image: `src` (encoded bytes, decoded once, or a decoded image) and `fit: "contain" | "cover" | "fill"`.
   - path: SVG `d`, `viewBox`, `fill`, `stroke`, `strokeWidth`, `lineCap`, `lineJoin`.
 - **Frames**: `host.frames` is a `Stream<Frame>`; `Frame = { damage: Rect[], patches: { rect, rgba }[] }`.
@@ -99,8 +99,9 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
 | `gap`; `rowGap`, `columnGap`                | between items both ways; between rows (vertical) or columns only                |
 | `lineHeight: 1.5`                           | 1.5 × `fontSize`, as CSS's unitless `line-height`                               |
 | `lineHeight: "20px"`                        | 20 pixels                                                                       |
-| no `lineHeight`                             | 1.25 × `fontSize`, rounded up to a whole pixel (standing for CSS's `normal`)    |
+| `lineHeight: "normal"`, or none             | 1.25 × `fontSize`, rounded up to a whole pixel                                  |
 | `letterSpacing: 2`                          | 2 pixels after each character, as the canvas's `letterSpacing` draws it         |
+| `letterSpacing: "0.05em"`                   | 0.05 × `fontSize` pixels                                                        |
 | `zIndex: 1`                                 | paints over, and is hit before, siblings with a lower one; ties keep tree order |
 
 A more specific property wins whatever order it is set in: a side over its pair, a pair over the shorthand,
@@ -182,7 +183,9 @@ Text wraps to its width with [Pretext](https://github.com/chenglou/pretext): bre
 long words (cut between graphemes) as a browser breaks them, over widths measured with the backend's own canvas.
 Each element prepares its text once per text, font and white-space; a new width only breaks the prepared text
 again, which is arithmetic. Yoga's measure function uses the lines: a fixed width keeps it, a capped width shrinks
-to the widest line, an open width takes the natural one; the height is the lines'. `maxLines` cuts the rest and
+to the widest line, an open width takes the natural one; the height is the lines'. Both are rounded up to whole
+pixels: lines sit at their exact (possibly fractional) line height, but Yoga only sees whole-pixel text boxes, as
+it rounds a fractional one differently depending on what it laid out before (400 seeds found it). `maxLines` cuts the rest and
 ends the last line in `…`. Pretext measures with a global `OffscreenCanvas`: the browser's, or in Node one whose
 context is Skia's, which `NodeGraphics.layer` installs, so lines are measured in the fonts they are painted in.
 
@@ -251,8 +254,9 @@ In the browser example (Chrome, 800×480, ticking 4 times a second, the spinner 
 - No style inheritance: set `color` and `fontSize` on each `text`.
 - Logical properties (`paddingInline`, `marginBlock`…) assume horizontal, left-to-right text: inline is left and
   right. Padding and margin take pixels (and `"auto"` for margins), not percentages.
-- `lineHeight` has no `normal` keyword: leaving it out gives 1.25 × `fontSize` rounded up. `letterSpacing` is
-  in pixels only, not `em`; the canvas adds it after the last character too, so it counts in the text's width.
+- `lineHeight: "normal"` is a fixed 1.25 × `fontSize` rounded up, not the font's own metrics. Without
+  inheritance, `em` and multiples are of the element's own `fontSize`. The canvas adds `letterSpacing` after the
+  last character too, so it counts in the text's width.
 - `zIndex` orders siblings within their parent; there is no CSS stacking-context escape (no negative `zIndex`
   under the parent's background, no child over its parent's siblings). `hover` and `active` can't change it.
 - At most 4 damage rectangles per frame (`maxRects`): many scattered changes merge into larger rectangles.

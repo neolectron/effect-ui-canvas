@@ -9,33 +9,37 @@
 import { layoutWithLines, prepareWithSegments, type PreparedTextWithSegments } from "@chenglou/pretext"
 import { Schema } from "effect"
 import type { Context2D } from "./Graphics.ts"
-import type { LineHeight } from "./Style.ts"
+import type { LetterSpacing, LineHeight } from "./Style.ts"
 import type { Element } from "./Tree.ts"
 import { textOf } from "./Tree.ts"
 
 const defaultFont = { size: 14, family: "sans-serif" }
 
+const fontSizeOf = (style: Record<string, unknown>): number =>
+  (style.fontSize as number | undefined) ?? defaultFont.size
+
 /** The canvas font of a text style. */
 export const fontOf = (style: Record<string, unknown>): string =>
-  `${style.fontWeight ?? "normal"} ${(style.fontSize as number | undefined) ?? defaultFont.size}px ${
+  `${style.fontWeight ?? "normal"} ${fontSizeOf(style)}px ${
     (style.fontFamily as string | undefined) ?? defaultFont.family
   }`
 
 /**
  * The height of one line, as CSS computes `line-height`: a number times the
- * font size, `"20px"` as it is, and by default 1.25 × the font size rounded
- * up, standing for `normal`.
+ * font size, `"20px"` as it is, and `"normal"` (the default) 1.25 × the font
+ * size rounded up.
  */
 export const lineHeightOf = (style: Record<string, unknown>): number => {
-  const fontSize = (style.fontSize as number | undefined) ?? defaultFont.size
-  const lineHeight = style.lineHeight as LineHeight | undefined
-  if (lineHeight === undefined) return Math.ceil(fontSize * 1.25)
-  return typeof lineHeight === "number" ? lineHeight * fontSize : Number.parseFloat(lineHeight)
+  const lineHeight = (style.lineHeight as LineHeight | undefined) ?? "normal"
+  if (lineHeight === "normal") return Math.ceil(fontSizeOf(style) * 1.25)
+  return typeof lineHeight === "number" ? lineHeight * fontSizeOf(style) : Number.parseFloat(lineHeight)
 }
 
-/** The canvas `letterSpacing` of a text style. */
-export const letterSpacingOf = (style: Record<string, unknown>): string =>
-  `${(style.letterSpacing as number | undefined) ?? 0}px`
+/** The letter spacing of a text style in pixels: `em` times the font size. */
+export const letterSpacingOf = (style: Record<string, unknown>): number => {
+  const letterSpacing = (style.letterSpacing as LetterSpacing | undefined) ?? 0
+  return typeof letterSpacing === "number" ? letterSpacing : Number.parseFloat(letterSpacing) * fontSizeOf(style)
+}
 
 /** One line as it is painted: its text, and its width without the spaces that hang past its end. */
 export const Line = Schema.Struct({ text: Schema.String, width: Schema.Number })
@@ -63,7 +67,7 @@ export const prepared = (element: Element): PreparedTextWithSegments => {
   const text = textOf(element)
   const font = fontOf(element.style)
   const whiteSpace = whiteSpaceOf(element.style) === "pre-wrap" ? "pre-wrap" : "normal"
-  const letterSpacing = (element.style.letterSpacing as number | undefined) ?? 0
+  const letterSpacing = letterSpacingOf(element.style)
   const key = `${font}\u0000${whiteSpace}\u0000${letterSpacing}\u0000${text}`
   const cache = element.typeset
   if (cache.prepared?.key !== key) {
@@ -120,7 +124,7 @@ export const lines = (element: Element, maxWidth: number, ctx: Context2D): Lines
     if (last >= 0 && (all.length > shown.length || shown[last]!.width > maxWidth)) {
       ctx.save()
       ctx.font = fontOf(style)
-      ctx.letterSpacing = letterSpacingOf(style)
+      ctx.letterSpacing = `${letterSpacingOf(style)}px`
       shown[last] = ellipsize(ctx, shown[last]!.text, maxWidth)
       ctx.restore()
     }

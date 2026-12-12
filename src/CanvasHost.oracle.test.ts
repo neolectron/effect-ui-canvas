@@ -44,6 +44,13 @@ const generator = (random: () => number, bitmap: unknown) => {
 
   /** One style property, chosen at random: the name and a value, or `undefined` to remove it. */
   const property = (tag: SceneNode["tag"]): [string, unknown] => {
+    const states: Array<() => [string, unknown]> = [
+      () => ["hover", pick([undefined, { background: pick(colors) }, { opacity: 0.5, borderColor: pick(colors) }])],
+      () => [
+        "active",
+        pick([undefined, { background: pick(colors), borderRadius: int(2, 8) }, { color: pick(colors) }]),
+      ],
+    ]
     const common: Array<() => [string, unknown]> = [
       () => ["width", pick([undefined, int(4, 90), "50%", "auto"])],
       () => ["height", pick([undefined, int(4, 60), "40%"])],
@@ -86,12 +93,10 @@ const generator = (random: () => number, bitmap: unknown) => {
       () => ["borderColor", pick([undefined, pick(colors)])],
       () => ["opacity", pick([undefined, 1, 0.5, 0.2, 0])],
       () => ["overflow", pick(["hidden", "visible", "scroll", "scroll", undefined])],
-      () => ["hover", pick([undefined, { background: pick(colors) }, { opacity: 0.5, borderColor: pick(colors) }])],
-      () => [
-        "active",
-        pick([undefined, { background: pick(colors), borderRadius: int(2, 8) }, { color: pick(colors) }]),
-      ],
       () => ["layer", pick([true, undefined, undefined])],
+      // Twice, so input often has a state to show among the many layout properties.
+      ...states,
+      ...states,
     ]
     const own: Record<SceneNode["tag"], Array<() => [string, unknown]>> = {
       box: [],
@@ -102,8 +107,8 @@ const generator = (random: () => number, bitmap: unknown) => {
         () => ["textAlign", pick(["left", "center", "right", undefined])],
         () => ["maxLines", pick([1, 2, undefined])],
         () => ["whiteSpace", pick(["normal", "nowrap", "pre-wrap", undefined])],
-        () => ["lineHeight", pick([undefined, `${int(10, 24)}px`, pick([0.9, 1, 1.25, 1.5, 1.7])])],
-        () => ["letterSpacing", pick([undefined, 0, 0.5, int(1, 4), -1])],
+        () => ["lineHeight", pick([undefined, "normal", `${int(10, 24)}px`, pick([0.9, 1, 1.25, 1.5, 1.7])])],
+        () => ["letterSpacing", pick([undefined, 0, 0.5, int(1, 4), -1, pick(["0.1em", "-0.05em", "0.25em"])])],
       ],
       image: [() => ["fit", pick(["contain", "cover", "fill", undefined])]],
       path: [

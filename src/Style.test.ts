@@ -143,6 +143,12 @@ describe("text spacing", () => {
         // The box after it moved up: its old and new place are damaged.
         assert.strictEqual(scene.at(1).box!.y, lines * 18)
         assert.isTrue(covered(frame!.damage, boxOf(0, lines * 30, 10, 10)) && covered(frame!.damage, scene.at(1).box!))
+        // "normal" is the default.
+        yield* scene.set(para({ lineHeight: "normal" }))
+        assert.strictEqual(scene.at(0).box!.height, lines * 25)
+        // A fractional line height places lines exactly, but the box is whole pixels, rounded up.
+        yield* scene.set(para({ lineHeight: 1.33 }))
+        assert.strictEqual(scene.at(0).box!.height, Math.ceil(lines * 20 * 1.33))
         // A multiple follows the font size.
         yield* scene.set(para({ lineHeight: 2, fontSize: 10 }))
         assert.strictEqual(scene.at(0).box!.height / 20, Math.round(scene.at(0).box!.height / 20))
@@ -171,6 +177,17 @@ describe("text spacing", () => {
       assert.isAtLeast(spaced, plain + 16, "4 px after each of 5 letters, at least 4 between them")
       assert.closeTo(scene.at(0).box!.width, spaced, 4)
       assert.isTrue(covered(frame!.damage, scene.at(0).box!))
+      // In em, a fraction of the font size: 0.2em of 20 px is 4 px; of 10 px, 2 px.
+      const at4 = scene.at(0).box
+      yield* scene.set(line({ letterSpacing: "0.2em" }))
+      assert.deepStrictEqual(scene.at(0).box, at4)
+      yield* scene.set(line({ letterSpacing: "0.2em", fontSize: 10 }))
+      ctx.font = "normal 10px sans-serif"
+      ctx.letterSpacing = "2px"
+      assert.strictEqual(scene.at(0).box!.width, Math.ceil(ctx.measureText("Hello").width))
+      ctx.letterSpacing = "0px"
+      ctx.font = "normal 20px sans-serif"
+      yield* scene.set(line({ letterSpacing: 4 }))
       // The ink reaches further right.
       const inkRight = (rgba: Uint8ClampedArray) => {
         let right = 0

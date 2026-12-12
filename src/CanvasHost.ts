@@ -223,13 +223,18 @@ export const layer = (options: {
       /**
        * Breaks the text into lines at the width Yoga offers: all of it when it
        * fixes the width, as wide as the widest line when it caps it, and
-       * unbroken when it leaves it open. The height is the lines'.
+       * unbroken when it leaves it open. The height is the lines', and both
+       * are rounded up to whole pixels: Yoga rounds a fractional size
+       * differently depending on what it laid out before.
        */
       const measureText = (element: Element) => (w: number, wMode: MeasureMode) => {
         const open = wMode === MeasureMode.Undefined || Number.isNaN(w)
-        const { width: widest, height } = TextLayout.lines(element, open ? Infinity : w, ctx)
-        const width = Math.ceil(widest)
-        return { width: wMode === MeasureMode.Exactly ? w : open ? width : Math.min(width, w), height }
+        const lines = TextLayout.lines(element, open ? Infinity : w, ctx)
+        const width = Math.ceil(lines.width)
+        return {
+          width: wMode === MeasureMode.Exactly ? w : open ? width : Math.min(width, w),
+          height: Math.ceil(lines.height),
+        }
       }
 
       /** Its own size, kept in proportion to a size the layout fixes, and shrunk to fit a maximum. */

@@ -32,10 +32,19 @@ export type MarginSide = typeof MarginSide.Type
 
 /**
  * The height of each line, as CSS `line-height`: a number multiplies the
- * font size (`1.5` is 1.5 × `fontSize`), `"20px"` is pixels.
+ * font size (`1.5` is 1.5 × `fontSize`), `"20px"` is pixels, `"normal"` is
+ * 1.25 × `fontSize` rounded up to a whole pixel, the default.
  */
-export const LineHeight = Schema.Union([Schema.Number, Schema.TemplateLiteral([Schema.Number, "px"])])
+export const LineHeight = Schema.Union([
+  Schema.Number,
+  Schema.TemplateLiteral([Schema.Number, "px"]),
+  Schema.Literal("normal"),
+])
 export type LineHeight = typeof LineHeight.Type
+
+/** Extra space after each character, as CSS `letter-spacing`: a number is pixels, `"0.05em"` a fraction of `fontSize`. */
+export const LetterSpacing = Schema.Union([Schema.Number, Schema.TemplateLiteral([Schema.Number, "em"])])
+export type LetterSpacing = typeof LetterSpacing.Type
 
 const Align = Schema.Literals(["auto", "flex-start", "center", "flex-end", "stretch", "baseline"])
 
@@ -144,10 +153,10 @@ export const TextPaint = Schema.Struct({
   fontSize: Schema.optional(Schema.Number),
   fontWeight: Schema.optional(Schema.Union([Schema.Number, Schema.Literals(["normal", "bold"])])),
   fontFamily: Schema.optional(Schema.String),
-  /** A multiple of `fontSize` (`1.5`) or pixels (`"20px"`); by default 1.25 × `fontSize`, rounded up to a whole pixel. */
+  /** A multiple of `fontSize` (`1.5`), pixels (`"20px"`) or `"normal"`: 1.25 × `fontSize` rounded up, the default. */
   lineHeight: Schema.optional(LineHeight),
-  /** Extra space after each character, in pixels, as CSS `letter-spacing` (negative tightens). */
-  letterSpacing: Schema.optional(Schema.Number),
+  /** Extra space after each character: pixels (`2`) or a fraction of `fontSize` (`"0.05em"`); negative tightens. */
+  letterSpacing: Schema.optional(LetterSpacing),
   textAlign: Schema.optional(Schema.Literals(["left", "center", "right"])),
   /**
    * As in CSS: `"normal"` collapses spaces and newlines and wraps; `"nowrap"`
