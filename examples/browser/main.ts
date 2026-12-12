@@ -55,14 +55,23 @@ const program = Effect.gen(function* () {
   const host = yield* CanvasHost
   yield* mount(Dashboard, {})
   // The canvas is scaled by CSS: map the pointer back to surface pixels.
-  const forward = (type: "pointerdown" | "pointerup") => (event: PointerEvent) =>
-    host.pointer(
-      type,
+  const at = (event: MouseEvent) =>
+    [
       Math.floor((event.offsetX * width) / surface.clientWidth),
       Math.floor((event.offsetY * height) / surface.clientHeight),
-    )
-  surface.addEventListener("pointerdown", forward("pointerdown"))
-  surface.addEventListener("pointerup", forward("pointerup"))
+    ] as const
+  const forward = (type: "move" | "down" | "up" | "leave") => (event: PointerEvent) => host.pointer(type, ...at(event))
+  surface.addEventListener("pointermove", forward("move"))
+  surface.addEventListener("pointerdown", forward("down"))
+  surface.addEventListener("pointerup", forward("up"))
+  surface.addEventListener("pointerleave", forward("leave"))
+  surface.addEventListener(
+    "wheel",
+    (event) => {
+      if (host.wheel(...at(event), event.deltaX, event.deltaY)) event.preventDefault()
+    },
+    { passive: false },
+  )
   yield* host.frames.pipe(
     Stream.runForEach((frame) => Effect.sync(() => onFrame(host.surface.canvas as OffscreenCanvas, frame))),
   )

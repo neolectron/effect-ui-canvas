@@ -5,8 +5,10 @@ import { Renderer } from "effect/ui"
 import { CanvasHost, type Frame, mount } from "./CanvasHost.ts"
 import { Graphics } from "./Graphics.ts"
 import * as Paint from "./Paint.ts"
+import * as Rect from "./Rect.ts"
 import { freshLayout, freshPaint, layer, mountScene } from "./testing/Harness.ts"
 import { Message, Scene, type SceneNode } from "./testing/Scene.ts"
+import { each, type Element } from "./Tree.ts"
 
 const W = 160
 const H = 120
@@ -73,7 +75,12 @@ const generator = (random: () => number, bitmap: unknown) => {
       () => ["borderWidth", pick([0, int(1, 3), 1.5, undefined])],
       () => ["borderColor", pick([undefined, pick(colors)])],
       () => ["opacity", pick([undefined, 1, 0.5, 0.2, 0])],
-      () => ["overflow", pick(["hidden", "visible", undefined])],
+      () => ["overflow", pick(["hidden", "visible", "scroll", "scroll", undefined])],
+      () => ["hover", pick([undefined, { background: pick(colors) }, { opacity: 0.5, borderColor: pick(colors) }])],
+      () => [
+        "active",
+        pick([undefined, { background: pick(colors), borderRadius: int(2, 8) }, { color: pick(colors) }]),
+      ],
       () => ["layer", pick([true, undefined, undefined])],
     ]
     const own: Record<SceneNode["tag"], Array<() => [string, unknown]>> = {
@@ -159,7 +166,38 @@ const generator = (random: () => number, bitmap: unknown) => {
     return change(tree) ?? tree
   }
 
-  return { node, mutate }
+  /**
+   * Pointer or wheel input, as the host gets it from a device, at a point in
+   * a random element: a scroll container for the wheel, when there is one.
+   */
+  const input = (host: CanvasHost["Service"]) => {
+    const elements: Array<Element> = []
+    each(host.root, (e) => {
+      if (e.box !== undefined && !Rect.isEmpty(Rect.intersection(e.box, { x: 0, y: 0, width: W, height: H })))
+        elements.push(e)
+    })
+    const scrollers = elements.filter((e) => e.style.overflow === "scroll")
+    const kind = int(0, 5)
+    const target = kind <= 1 && scrollers.length > 0 ? pick(scrollers) : pick(elements)
+    const area = Rect.intersection(target.box!, { x: 0, y: 0, width: W, height: H })
+    const x = int(area.x, area.x + area.width - 1)
+    const y = int(area.y, area.y + area.height - 1)
+    switch (kind) {
+      case 0:
+      case 1:
+        return host.wheel(x, y, pick([0, int(-60, 60)]), int(-60, 60))
+      case 2:
+        return host.pointer("move", x, y)
+      case 3:
+        return host.pointer("down", x, y)
+      case 4:
+        return host.pointer("up", x, y)
+      default:
+        return host.pointer("leave", x, y)
+    }
+  }
+
+  return { node, mutate, input, random }
 }
 
 const hasPercentHeight = (node: SceneNode): boolean =>
@@ -198,14 +236,14 @@ const sprite = Effect.gen(function* () {
 
 /** The random tree of `seed`, and its mutations. */
 const sequence = (seed: number, bitmap: unknown) => {
-  const { node, mutate } = generator(prng(seed), bitmap)
+  const { node, mutate, input, random } = generator(prng(seed), bitmap)
   const tree: SceneNode = {
     key: "root",
     tag: "box",
     style: { width: W, height: H, flexDirection: "row" },
     children: [node(1), node(1), node(1)],
   }
-  return { tree, mutate }
+  return { tree, mutate, input, random }
 }
 
 /**
@@ -241,8 +279,10 @@ it.live(
       const bitmap = yield* sprite
       let partial = 0
       let layered = 0
+      let inputs = 0
+      let frames = 0
       for (let seed = 1; seed <= seeds; seed++) {
-        let { tree, mutate } = sequence(seed, bitmap)
+        let { tree, mutate, input, random } = sequence(seed, bitmap)
         yield* Effect.scoped(
           Effect.gen(function* () {
             const scene = yield* mountScene(tree)
@@ -250,8 +290,17 @@ it.live(
             const device = new Uint8ClampedArray(yield* scene.host.snapshot)
             yield* check(seed, 0, tree, device)
             for (let step = 1; step <= STEPS; step++) {
-              tree = mutate(tree)
-              for (const frame of yield* scene.set(tree)) {
+              // A quarter of the steps are input: wheel turns, pointer moves, presses and releases.
+              const isInput = random() < 0.25
+              const got = isInput
+                ? yield* Effect.andThen(
+                    Effect.sync(() => input(scene.host)),
+                    scene.next,
+                  )
+                : yield* scene.set((tree = mutate(tree)))
+              if (isInput && got.length > 0) inputs++
+              for (const frame of got) {
+                frames++
                 if (frame.damage.reduce((sum, r) => sum + r.width * r.height, 0) < W * H) partial++
                 applyFrame(device, frame)
               }
@@ -261,9 +310,12 @@ it.live(
           }),
         )
       }
-      // The sequences must mostly exercise partial repaints, not full ones, and often layers.
-      assert.isAbove(partial, seeds * STEPS * 0.3)
-      assert.isAbove(layered, seeds * STEPS * 0.3)
+      // The sequences must mostly exercise partial repaints, not full ones, often layers,
+      // and input that changed what shows: scrolls, hovers and presses.
+      assert.isAbove(frames, seeds * STEPS * 0.25)
+      assert.isAbove(partial, frames * 0.5)
+      assert.isAbove(layered, seeds * STEPS * 0.2)
+      assert.isAbove(inputs, seeds * STEPS * 0.02)
     }).pipe(Effect.provide(layer(W, H))),
   120_000,
 )

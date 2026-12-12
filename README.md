@@ -39,8 +39,8 @@ const program = Effect.gen(function* () {
   const frames = yield* host.frames.pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped)
   yield* Effect.yieldNow
   // A key press on the device: a pointer down and up at the same spot.
-  host.pointer("pointerdown", 20, 20)
-  host.pointer("pointerup", 20, 20)
+  host.pointer("down", 20, 20)
+  host.pointer("up", 20, 20)
   return yield* Fiber.join(frames) // the second frame: one rectangle, the number
 })
 
@@ -69,7 +69,7 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
   - path: SVG `d`, `viewBox`, `fill`, `stroke`, `strokeWidth`, `lineCap`, `lineJoin`.
 - **Frames**: `host.frames` is a `Stream<Frame>`; `Frame = { damage: Rect[], patches: { rect, rgba }[] }`.
   The first frame is the whole surface, so a late subscriber can draw everything once.
-- **Input**: `host.pointer("pointerdown" | "pointerup", x, y)` hit-tests the point and runs the innermost
+- **Input**: `host.pointer("down" | "pointerup", x, y)` hit-tests the point and runs the innermost
   element's handler (`pointerdown`, `pointerup`, `click`), like a click in a browser.
 - **Snapshots**: `host.snapshot` (RGBA) and `host.png`.
 - **Backends**: `NodeGraphics.layer()` on [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas) (Skia), with

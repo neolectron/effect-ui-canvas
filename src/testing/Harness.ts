@@ -64,7 +64,13 @@ export const freshLayout = Effect.gen(function* () {
     for (const child of element.children) {
       if (child._tag !== "Element") continue
       const l = child.yoga.getComputedLayout()
-      const box = { x: x + l.left, y: y + l.top, width: l.width, height: l.height }
+      // Scrolled as the host left it: whole pixels, within range.
+      const box = {
+        x: x + l.left - element.scrollLeft,
+        y: y + l.top - element.scrollTop,
+        width: l.width,
+        height: l.height,
+      }
       if (child.box === undefined || !Rect.equals(child.box, box))
         stale.push(`${child.tag} at ${JSON.stringify(child.box)}, fresh ${JSON.stringify(box)}`)
       walk(child, box.x, box.y)

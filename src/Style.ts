@@ -54,11 +54,27 @@ export const LayoutStyle = Schema.Struct({
   right: Schema.optional(Schema.Number),
   bottom: Schema.optional(Schema.Number),
   left: Schema.optional(Schema.Number),
-  overflow: Schema.optional(Schema.Literals(["visible", "hidden"])),
+  /**
+   * `"hidden"` clips the children to the box; `"scroll"` clips them too, and
+   * the wheel scrolls them, as far as they reach past the box.
+   */
+  overflow: Schema.optional(Schema.Literals(["visible", "hidden", "scroll"])),
   /** Insets the content like CSS `border-width`, and is drawn inside the box. */
   borderWidth: Schema.optional(Schema.Number),
 })
 export type LayoutStyle = typeof LayoutStyle.Type
+
+/** The paint a state can change: no layout, so a state change repaints the element alone. */
+export const StatePaint = Schema.Struct({
+  background: Schema.optional(Schema.Union([Color, LinearGradient])),
+  borderColor: Schema.optional(Color),
+  borderRadius: Schema.optional(Schema.Number),
+  opacity: Schema.optional(Schema.Number),
+  color: Schema.optional(Color),
+  fill: Schema.optional(Color),
+  stroke: Schema.optional(Color),
+})
+export type StatePaint = typeof StatePaint.Type
 
 /** What a box paints. Every element paints only inside its own box. */
 export const BoxPaint = Schema.Struct({
@@ -73,6 +89,10 @@ export const BoxPaint = Schema.Struct({
    * A change inside it repaints only that canvas: for parts that animate.
    */
   layer: Schema.optional(Schema.Boolean),
+  /** Paint over the element's own while the pointer is over it or an element inside it. */
+  hover: Schema.optional(StatePaint),
+  /** Paint over the element's own, and its `hover`, while it is pressed. */
+  active: Schema.optional(StatePaint),
 })
 export type BoxPaint = typeof BoxPaint.Type
 

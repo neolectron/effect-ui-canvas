@@ -207,8 +207,8 @@ describe("input", () => {
       const root = yield* mount(Buttons, {})
       yield* frames.take
       // The second button: the press lands on its text, which has no handler, and bubbles to the button.
-      assert.isTrue(host.pointer("pointerdown", 110, 25))
-      assert.isTrue(host.pointer("pointerup", 110, 25))
+      assert.isTrue(host.pointer("down", 110, 25))
+      assert.isTrue(host.pointer("up", 110, 25))
       const after = yield* frames.take
       assert.deepStrictEqual(root.model()?.counts, [0, 1, 0])
       assert.strictEqual(root.model()?.downs, 1, "pointerdown bubbled up to the background")
@@ -221,12 +221,12 @@ describe("input", () => {
       assert.deepStrictEqual(snap, yield* freshPaint)
 
       // Released over another button: no click.
-      host.pointer("pointerdown", 110, 25)
-      host.pointer("pointerup", 200, 25)
+      host.pointer("down", 110, 25)
+      host.pointer("up", 200, 25)
       yield* frames.take
       assert.deepStrictEqual(root.model()?.counts, [0, 1, 0])
       // Nothing under the point handles it.
-      assert.isFalse(host.pointer("pointerup", 299, 99) && host.pointer("pointerup", 400, 400))
+      assert.isFalse(host.pointer("up", 299, 99) && host.pointer("up", 400, 400))
     }).pipe(Effect.scoped, Effect.provide(layer(300, 100))),
   )
 })

@@ -166,7 +166,7 @@ export const apply = (node: YogaNode, name: string, value: unknown): boolean => 
       node.setPosition(Edge.Left, value as number | undefined)
       return true
     case "overflow":
-      node.setOverflow(value === "hidden" ? Overflow.Hidden : Overflow.Visible)
+      node.setOverflow(value === "hidden" ? Overflow.Hidden : value === "scroll" ? Overflow.Scroll : Overflow.Visible)
       return true
     default:
       return false

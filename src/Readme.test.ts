@@ -24,8 +24,8 @@ const program = Effect.gen(function* () {
   const frames = yield* host.frames.pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped)
   yield* Effect.yieldNow
   // A key press on the device: a pointer down and up at the same spot.
-  host.pointer("pointerdown", 20, 20)
-  host.pointer("pointerup", 20, 20)
+  host.pointer("down", 20, 20)
+  host.pointer("up", 20, 20)
   return yield* Fiber.join(frames)
 })
 

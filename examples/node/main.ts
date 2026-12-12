@@ -29,8 +29,8 @@ const program = Effect.gen(function* () {
         yield* Console.log(`frame ${String(index).padStart(2)}: ${String(pixels).padStart(6)} px (${share}%)  ${rects}`)
         yield* fs.writeFile(`out/frame-${String(index).padStart(2, "0")}.png`, yield* host.png)
         if (index === frames / 2) {
-          host.pointer("pointerdown", 650, 120)
-          host.pointer("pointerup", 650, 120)
+          host.pointer("down", 650, 120)
+          host.pointer("up", 650, 120)
         }
         index++
       }),

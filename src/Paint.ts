@@ -3,7 +3,7 @@ import type { Context2D, Surface } from "./Graphics.ts"
 import * as Rect from "./Rect.ts"
 import type { Bitmap, LinearGradient } from "./Style.ts"
 import * as TextLayout from "./TextLayout.ts"
-import { each, type Element } from "./Tree.ts"
+import { clips, each, type Element } from "./Tree.ts"
 
 /** The box less its border and padding. */
 const contentOf = (element: Element, box: Rect.Rect): Rect.Rect => {
@@ -213,7 +213,7 @@ const paintElement = (
     }
     ctx.restore()
   }
-  if (element.style.overflow === "hidden") {
+  if (clips(element)) {
     const inner = Rect.intersection(clip, box)
     if (Rect.isEmpty(inner)) return
     ctx.save()
@@ -249,7 +249,7 @@ export const repaint = (ctx: Context2D, root: Element, rect: Rect.Rect, raster: 
     let clip = area
     for (let at = layer.parent; at !== undefined; at = at.parent) {
       alpha *= (at.style.opacity as number | undefined) ?? 1
-      if (at.style.overflow === "hidden" && at.box !== undefined) clip = Rect.intersection(clip, at.box)
+      if (clips(at) && at.box !== undefined) clip = Rect.intersection(clip, at.box)
     }
     if (!Rect.isEmpty(clip) && alpha > 0) {
       clipTo(ctx, clip)

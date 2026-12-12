@@ -10,7 +10,15 @@ import type { Cache as TextCache } from "./TextLayout.ts"
 export class Element {
   readonly _tag = "Element"
   readonly tag: string
+  /** The style the view set, `hover` and `active` included. */
+  readonly declared: Record<string, unknown> = {}
+  /** The style it shows: the declared one, with `hover` or `active` over it while hovered or pressed. */
   readonly style: Record<string, unknown> = {}
+  hovered = false
+  pressed = false
+  /** How far its content is scrolled, in whole pixels, with `overflow: "scroll"`. */
+  scrollLeft = 0
+  scrollTop = 0
   readonly children: Array<Node> = []
   readonly yoga: YogaNode
   parent: Element | undefined = undefined
@@ -54,6 +62,10 @@ export const textOf = (element: Element): string => {
   for (const child of element.children) if (child._tag === "Text") out += child.text
   return out
 }
+
+/** Whether the element clips what is inside it to its box: `overflow` `"hidden"` or `"scroll"`. */
+export const clips = (element: Element): boolean =>
+  element.style.overflow === "hidden" || element.style.overflow === "scroll"
 
 /** Every element of a subtree, the root first. */
 export const each = (element: Element, f: (element: Element) => void): void => {

@@ -8,7 +8,7 @@
 // oxlint-disable typescript/no-explicit-any -- effect/ui's builder and handler generics are invariant; its own vocabularies (Html, OpenTui) write "any builder" with any.
 import { Clock, Context, Effect, Equal, Layer, PubSub, Queue, Schema, type Scope, Stream } from "effect"
 import { type Component, Renderer, type View } from "effect/ui"
-import { MeasureMode } from "yoga-layout"
+import { Edge, MeasureMode } from "yoga-layout"
 import * as Canvas from "./Canvas.ts"
 import { Graphics, type GraphicsError, type Surface } from "./Graphics.ts"
 import * as Layout from "./Layout.ts"
@@ -16,7 +16,7 @@ import * as Paint from "./Paint.ts"
 import * as Rect from "./Rect.ts"
 import * as TextLayout from "./TextLayout.ts"
 import type { Bitmap } from "./Style.ts"
-import { each, Element, type Node, Text } from "./Tree.ts"
+import { clips, each, Element, type Node, Text } from "./Tree.ts"
 
 /** The pixels of one damaged rectangle, as they are after the commit, row by row in RGBA. */
 export const Patch = Schema.Struct({
@@ -54,12 +54,24 @@ export class CanvasHost extends Context.Service<
     readonly snapshot: Effect.Effect<Uint8ClampedArray<ArrayBuffer>>
     readonly png: Effect.Effect<Uint8Array, GraphicsError>
     /**
-     * Fires a pointer event at a point: the innermost element under it with a
-     * handler gets it. A `pointerup` on the element whose `click` handler the
-     * last `pointerdown` hit also fires `click`. Returns whether a handler
+     * The pointer at a point. It is over the innermost element under it and
+     * every element around that one, which show their `hover` paint; `down`
+     * presses them, and they show their `active` paint until `up`. `leave`
+     * means it left the surface. States are painted by the host, without
+     * running any view.
+     *
+     * `down` and `up` also fire `pointerdown` and `pointerup` on the
+     * innermost element with a handler; an `up` on the element whose `click`
+     * handler the last `down` hit fires `click`. Returns whether a handler
      * produced a message.
      */
-    readonly pointer: (type: "pointerdown" | "pointerup", x: number, y: number) => boolean
+    readonly pointer: (type: "move" | "down" | "up" | "leave", x: number, y: number) => boolean
+    /**
+     * A wheel turn at a point: scrolls the `overflow: "scroll"` containers
+     * under it by `dx`, `dy` pixels, innermost first, each as far as its
+     * content reaches. Returns whether anything scrolled.
+     */
+    readonly wheel: (x: number, y: number, dx: number, dy: number) => boolean
   }
 >()("@neolectron/effect-ui-canvas/CanvasHost") {}
 
@@ -97,6 +109,8 @@ export const layer = (options: {
       yield* Effect.addFinalizer(() => Effect.sync(() => root.yoga.freeRecursive()))
 
       let layoutDirty = false
+      /** A container scrolled: boxes move, though the layout is the same. */
+      let placesDirty = false
       /** Elements whose own paint changed. */
       const dirty = new Set<Element>()
       /** Elements whose paint changed for everything inside them too. */
@@ -263,36 +277,80 @@ export const layer = (options: {
         }
       }
 
-      /** Lays out, finds every element whose box moved, and records old and new box as damage. */
-      const relayout = () => {
-        Layout.calculate(root.yoga, width, height)
-        /** Records moved boxes, and returns the element's bounds. */
-        const walk = (element: Element, x: number, y: number): Rect.Rect => {
-          let bounds = element.box!
-          for (const child of element.children) {
-            if (child._tag !== "Element") continue
-            const l = child.yoga.getComputedLayout()
-            const box = { x: x + l.left, y: y + l.top, width: l.width, height: l.height }
-            if (child.box === undefined || !Rect.equals(child.box, box)) {
-              if (child.box?.width !== box.width || child.box.height !== box.height) child.raster = undefined
-              const canvas = canvasOf(child)
-              if (child.box !== undefined) canvas.damage.push(child.box)
-              canvas.damage.push(box)
-              // A clip that moved changes what the layers inside it show.
-              if (child.style.overflow === "hidden")
-                for (const layer of layers)
-                  if (layer !== canvas && contains(child, layer.root!)) {
-                    if (child.box !== undefined) layer.damage.push(child.box)
-                    layer.damage.push(box)
-                  }
-              child.box = box
-            }
-            bounds = Rect.union(bounds, walk(child, box.x, box.y))
-          }
-          element.bounds = bounds
-          return bounds
+      /** Where the element can show: the surface, cut by every ancestor that clips. */
+      const clipOf = (element: Element): Rect.Rect => {
+        let clip = bounds
+        for (let at = element.parent; at !== undefined; at = at.parent)
+          if (clips(at) && at.box !== undefined) clip = Rect.intersection(clip, at.box)
+        return clip
+      }
+
+      /** Damages `rect` on the element's canvas, as far as it can show. */
+      const damageAt = (element: Element, rect: Rect.Rect) => {
+        const visible = Rect.intersection(rect, clipOf(element))
+        if (!Rect.isEmpty(visible)) canvasOf(element).damage.push(visible)
+      }
+
+      /**
+       * Puts every element at its box: where Yoga laid it out, less the
+       * scroll of the containers it is in. Records old and new box of every
+       * element that moved as damage, and returns the element's bounds.
+       */
+      const place = (element: Element, x: number, y: number): Rect.Rect => {
+        let bounds = element.box!
+        // Clamped to how far the content reaches, which a layout may have changed.
+        if (element.style.overflow === "scroll") {
+          const range = scrollRange(element)
+          element.scrollLeft = Math.min(element.scrollLeft, range.x)
+          element.scrollTop = Math.min(element.scrollTop, range.y)
+        } else {
+          element.scrollLeft = 0
+          element.scrollTop = 0
         }
-        walk(root, 0, 0)
+        for (const child of element.children) {
+          if (child._tag !== "Element") continue
+          const l = child.yoga.getComputedLayout()
+          const box = {
+            x: x + l.left - element.scrollLeft,
+            y: y + l.top - element.scrollTop,
+            width: l.width,
+            height: l.height,
+          }
+          if (child.box === undefined || !Rect.equals(child.box, box)) {
+            if (child.box?.width !== box.width || child.box.height !== box.height) child.raster = undefined
+            const canvas = canvasOf(child)
+            if (child.box !== undefined) damageAt(child, child.box)
+            damageAt(child, box)
+            // A clip that moved changes what the layers inside it show.
+            if (clips(child))
+              for (const layer of layers)
+                if (layer !== canvas && contains(child, layer.root!)) {
+                  if (child.box !== undefined) layer.damage.push(child.box)
+                  layer.damage.push(box)
+                }
+            child.box = box
+          }
+          bounds = Rect.union(bounds, place(child, box.x, box.y))
+        }
+        element.bounds = bounds
+        return bounds
+      }
+
+      /** How far the element's content reaches past its box, right and down: as far as it scrolls. */
+      const scrollRange = (element: Element) => {
+        const yoga = element.yoga
+        const l = yoga.getComputedLayout()
+        let right = 0
+        let bottom = 0
+        for (const child of element.children) {
+          if (child._tag !== "Element") continue
+          const c = child.yoga.getComputedLayout()
+          right = Math.max(right, c.left + c.width)
+          bottom = Math.max(bottom, c.top + c.height)
+        }
+        right += yoga.getComputedPadding(Edge.Right) + yoga.getComputedBorder(Edge.Right)
+        bottom += yoga.getComputedPadding(Edge.Bottom) + yoga.getComputedBorder(Edge.Bottom)
+        return { x: Math.max(0, Math.ceil(right - l.width)), y: Math.max(0, Math.ceil(bottom - l.height)) }
       }
 
       const contains = (ancestor: Element, element: Element): boolean => {
@@ -304,14 +362,22 @@ export const layer = (options: {
 
       /** Lays out and paints everything the commits since the last frame changed, as one frame. */
       const paint = (): boolean => {
-        if (layoutDirty) relayout()
+        if (layoutDirty) Layout.calculate(root.yoga, width, height)
+        if (layoutDirty || placesDirty) place(root, 0, 0)
         layoutDirty = false
+        placesDirty = false
         if (layersDirty) syncLayers()
         layersDirty = false
-        for (const element of dirty)
-          if (element.box !== undefined && attached(element)) canvasOf(element).damage.push(element.box)
+        for (const element of dirty) if (element.box !== undefined && attached(element)) damageAt(element, element.box)
+        // Its own clip may be what changed: only the clips around it hold.
         for (const element of dirtySubtrees)
-          if (attached(element)) each(element, (e) => e.box !== undefined && canvasOf(e).damage.push(e.box))
+          if (attached(element)) {
+            const clip = clipOf(element)
+            each(element, (e) => {
+              const visible = e.box === undefined ? undefined : Rect.intersection(e.box, clip)
+              if (visible !== undefined && !Rect.isEmpty(visible)) canvasOf(e).damage.push(visible)
+            })
+          }
         dirty.clear()
         dirtySubtrees.clear()
         for (const element of detached) if (element.parent === undefined) element.yoga.freeRecursive()
@@ -373,7 +439,7 @@ export const layer = (options: {
         const box = element.box
         if (box === undefined || (element !== layer && Paint.isLayer(element))) return undefined
         const inside = Rect.containsPoint(box, x, y)
-        if (element.style.overflow === "hidden" && !inside) return undefined
+        if (clips(element) && !inside) return undefined
         for (let i = element.children.length - 1; i >= 0; i--) {
           const child = element.children[i]!
           const found = child._tag === "Element" ? hitIn(child, x, y, layer) : undefined
@@ -388,8 +454,7 @@ export const layer = (options: {
           const layer = layers[i]!.root!
           let clipped = false
           for (let at = layer.parent; at !== undefined; at = at.parent)
-            if (at.style.overflow === "hidden" && at.box !== undefined && !Rect.containsPoint(at.box, x, y))
-              clipped = true
+            if (clips(at) && at.box !== undefined && !Rect.containsPoint(at.box, x, y)) clipped = true
           const found = clipped ? undefined : hitIn(layer, x, y, layer)
           if (found !== undefined) return found
         }
@@ -408,19 +473,117 @@ export const layer = (options: {
         return events !== undefined && handler !== undefined && events.dispatch(event, handler, payload)
       }
 
-      let pressed: Element | undefined
-      const pointer = (type: "pointerdown" | "pointerup", x: number, y: number): boolean => {
-        const target = hit(x, y)
+      let clickTarget: Element | undefined
+      const pointer = (type: "move" | "down" | "up" | "leave", x: number, y: number): boolean => {
+        const target = type === "leave" ? undefined : hit(x, y)
         const payload = { x, y }
-        if (type === "pointerdown") {
-          pressed = handlerOf(target, "click")
-          return fire(handlerOf(target, "pointerdown"), "pointerdown", payload)
+        const over = chainOf(target)
+        switch (type) {
+          case "move":
+          case "leave":
+            updateStates(over, pressedChain)
+            return false
+          case "down":
+            updateStates(over, over)
+            clickTarget = handlerOf(target, "click")
+            return fire(handlerOf(target, "pointerdown"), "pointerdown", payload)
+          case "up": {
+            updateStates(over, [])
+            const up = fire(handlerOf(target, "pointerup"), "pointerup", payload)
+            const clicked = handlerOf(target, "click")
+            const click = clicked !== undefined && clicked === clickTarget && fire(clicked, "click", payload)
+            clickTarget = undefined
+            return up || click
+          }
         }
-        const up = fire(handlerOf(target, "pointerup"), "pointerup", payload)
-        const clicked = handlerOf(target, "click")
-        const click = clicked !== undefined && clicked === pressed && fire(clicked, "click", payload)
-        pressed = undefined
-        return up || click
+      }
+
+      /** What the element shows for a property: its `active` value while pressed, its `hover` value while hovered, else its own. */
+      const effective = (element: Element, name: string): unknown => {
+        const active = element.declared.active as Record<string, unknown> | undefined
+        if (element.pressed && active?.[name] !== undefined) return active[name]
+        const hover = element.declared.hover as Record<string, unknown> | undefined
+        if (element.hovered && hover?.[name] !== undefined) return hover[name]
+        return element.declared[name]
+      }
+
+      const keysOf = (...styles: ReadonlyArray<unknown>): Set<string> => {
+        const keys = new Set<string>()
+        for (const style of styles)
+          if (typeof style === "object" && style !== null) for (const key in style) keys.add(key)
+        return keys
+      }
+
+      /** Applies what the element now shows for one property, if it changed. */
+      const show = (node: Element, name: string) => {
+        const value = effective(node, name)
+        if (Equal.equals(node.style[name], value)) return
+        if (value === undefined) delete node.style[name]
+        else node.style[name] = value
+        if (Layout.apply(node.yoga, name, value)) layoutDirty = true
+        if (name === "opacity" || name === "overflow") dirtySubtrees.add(node)
+        if (name === "layer") {
+          if (value === true) layerMarks.add(node)
+          else layerMarks.delete(node)
+          layersDirty = true
+        }
+        if (name === "src") setImage(node, value)
+        else if (name === "d") node.path = typeof value === "string" ? graphics.path(value) : undefined
+        else if (measureKeys.has(name) && node.tag === "text") remeasure(node)
+        repaint(node)
+      }
+
+      /** Sets whether the element is hovered and pressed, and shows the paint that goes with it. */
+      const setStates = (element: Element, hovered: boolean, pressed: boolean) => {
+        if (element.hovered === hovered && element.pressed === pressed) return
+        element.hovered = hovered
+        element.pressed = pressed
+        for (const key of keysOf(element.declared.hover, element.declared.active)) show(element, key)
+      }
+
+      /** The element and its ancestors: what a pointer over it is over. */
+      const chainOf = (element: Element | undefined): Array<Element> => {
+        const out: Array<Element> = []
+        for (let at = element; at !== undefined; at = at.parent) out.push(at)
+        return out
+      }
+
+      let hovered: Array<Element> = []
+      let pressedChain: Array<Element> = []
+      const updateStates = (hover: Array<Element>, press: Array<Element>) => {
+        const touched = new Set([...hovered, ...hover, ...pressedChain, ...press])
+        hovered = hover
+        pressedChain = press
+        for (const element of touched) setStates(element, hover.includes(element), press.includes(element))
+        commit()
+      }
+
+      /**
+       * Scrolls the containers under the point by `dx`, `dy`, the innermost
+       * first: what it can't take, at an end, goes to the one around it.
+       * Offsets are whole pixels, so every box stays on the pixel grid.
+       */
+      const wheel = (x: number, y: number, dx: number, dy: number): boolean => {
+        let restX = Math.round(dx)
+        let restY = Math.round(dy)
+        let scrolled = false
+        for (let at = hit(x, y); at !== undefined && (restX !== 0 || restY !== 0); at = at.parent) {
+          if (at.style.overflow !== "scroll") continue
+          const range = scrollRange(at)
+          const left = Math.max(0, Math.min(range.x, at.scrollLeft + restX))
+          const top = Math.max(0, Math.min(range.y, at.scrollTop + restY))
+          restX -= left - at.scrollLeft
+          restY -= top - at.scrollTop
+          if (left === at.scrollLeft && top === at.scrollTop) continue
+          at.scrollLeft = left
+          at.scrollTop = top
+          scrolled = true
+        }
+        if (scrolled) {
+          placesDirty = true
+          commit()
+        }
+        return scrolled
       }
 
       const host: Renderer.Host<Node> = {
@@ -438,20 +601,13 @@ export const layer = (options: {
         },
         setAttr: () => {},
         setProp: (node, name, value) => {
-          if (node._tag !== "Element" || Equal.equals(node.style[name], value)) return
-          if (value === undefined) delete node.style[name]
-          else node.style[name] = value
-          if (Layout.apply(node.yoga, name, value)) layoutDirty = true
-          if (name === "opacity" || name === "overflow") dirtySubtrees.add(node)
-          if (name === "layer") {
-            if (value === true) layerMarks.add(node)
-            else layerMarks.delete(node)
-            layersDirty = true
-          }
-          if (name === "src") setImage(node, value)
-          else if (name === "d") node.path = typeof value === "string" ? graphics.path(value) : undefined
-          else if (measureKeys.has(name) && node.tag === "text") remeasure(node)
-          repaint(node)
+          if (node._tag !== "Element") return
+          const before = node.declared[name]
+          if (Equal.equals(before, value)) return
+          if (value === undefined) delete node.declared[name]
+          else node.declared[name] = value
+          if (name === "hover" || name === "active") for (const key of keysOf(before, value)) show(node, key)
+          else show(node, name)
         },
         insertBefore: (parent, node, ref) => {
           if (parent._tag !== "Element") return
@@ -478,7 +634,7 @@ export const layer = (options: {
         remove: (node) => {
           if (node._tag === "Element") {
             each(node, (element) => {
-              if (element.box !== undefined) canvasOf(element).damage.push(element.box)
+              if (element.box !== undefined) damageAt(element, element.box)
               element.box = undefined
             })
             detached.add(node)
@@ -511,6 +667,7 @@ export const layer = (options: {
         snapshot: Effect.sync(() => ctx.getImageData(0, 0, width, height).data),
         png: surface.png,
         pointer,
+        wheel,
       }
 
       return Context.make(CanvasHost, service).pipe(

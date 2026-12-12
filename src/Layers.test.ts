@@ -169,8 +169,8 @@ describe("layers", () => {
       assert.notDeepEqual(pixel(yield* host.snapshot, W, 70, 30), [0, 0, 255, 255])
       assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
       // Pointer input follows the compositing order too: the label in its layer gets the click.
-      host.pointer("pointerdown", 65, 50)
-      assert.isTrue(host.pointer("pointerup", 65, 50))
+      host.pointer("down", 65, 50)
+      assert.isTrue(host.pointer("up", 65, 50))
       yield* scene.next
       assert.deepStrictEqual(scene.root.model()?.clicks, ["label"])
     }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
