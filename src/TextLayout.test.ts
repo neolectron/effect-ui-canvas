@@ -132,6 +132,15 @@ describe("text layout", () => {
       assert.strictEqual(scene.at(1).box!.height, lh)
       assert.deepStrictEqual(yield* linesOf(scene, 2), [sentence])
       assert.strictEqual(scene.at(2).box!.height, lh)
+      // Wrapping turned on at the same width breaks the lines again.
+      yield* scene.set(
+        root(
+          text("pre", { ...style, width: 200, whiteSpace: "pre-wrap" }, content),
+          text("normal", { ...style, width: 200 }, content),
+          text("nowrap", { ...style, width: 60 }, sentence),
+        ),
+      )
+      assert.isAbove((yield* linesOf(scene, 2)).length, 3)
       assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
     }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
   )

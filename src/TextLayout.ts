@@ -91,8 +91,9 @@ export const lines = (element: Element, maxWidth: number, ctx: Context2D): Lines
   const style = element.style
   const maxLines = style.maxLines as number | undefined
   const lineHeight = lineHeightOf(style)
-  const width = whiteSpaceOf(style) === "nowrap" ? Infinity : maxWidth
-  const key = `${maxWidth}\u0000${maxLines}\u0000${lineHeight}`
+  const whiteSpace = whiteSpaceOf(style)
+  const width = whiteSpace === "nowrap" ? Infinity : maxWidth
+  const key = `${maxWidth}\u0000${whiteSpace}\u0000${maxLines}\u0000${lineHeight}`
   const cache = element.typeset
   if (cache.lines?.key === key) return cache.lines.value
   const all: Array<Line> = layoutWithLines(text, width, lineHeight).lines.map((line) => ({
