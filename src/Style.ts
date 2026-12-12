@@ -67,6 +67,12 @@ export const BoxPaint = Schema.Struct({
   borderColor: Schema.optional(Color),
   /** Multiplies the alpha of the element and everything inside it. */
   opacity: Schema.optional(Schema.Number),
+  /**
+   * Paints the element and everything inside it on a canvas of its own, kept
+   * between frames and composited over everything outside it, in tree order.
+   * A change inside it repaints only that canvas: for parts that animate.
+   */
+  layer: Schema.optional(Schema.Boolean),
 })
 export type BoxPaint = typeof BoxPaint.Type
 

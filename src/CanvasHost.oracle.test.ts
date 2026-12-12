@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing"
 import { Renderer } from "effect/ui"
 import { CanvasHost, type Frame, mount } from "./CanvasHost.ts"
 import { Graphics } from "./Graphics.ts"
+import * as Paint from "./Paint.ts"
 import { freshLayout, freshPaint, layer, mountScene } from "./testing/Harness.ts"
 import { Message, Scene, type SceneNode } from "./testing/Scene.ts"
 
@@ -73,6 +74,7 @@ const generator = (random: () => number, bitmap: unknown) => {
       () => ["borderColor", pick([undefined, pick(colors)])],
       () => ["opacity", pick([undefined, 1, 0.5, 0.2, 0])],
       () => ["overflow", pick(["hidden", "visible", undefined])],
+      () => ["layer", pick([true, undefined, undefined])],
     ]
     const own: Record<SceneNode["tag"], Array<() => [string, unknown]>> = {
       box: [],
@@ -238,6 +240,7 @@ it.live(
       const seeds = yield* Seeds
       const bitmap = yield* sprite
       let partial = 0
+      let layered = 0
       for (let seed = 1; seed <= seeds; seed++) {
         let { tree, mutate } = sequence(seed, bitmap)
         yield* Effect.scoped(
@@ -253,12 +256,14 @@ it.live(
                 applyFrame(device, frame)
               }
               yield* check(seed, step, tree, device)
+              if (Paint.layersOf(scene.host.root).length > 0) layered++
             }
           }),
         )
       }
-      // The sequences must mostly exercise partial repaints, not full ones.
+      // The sequences must mostly exercise partial repaints, not full ones, and often layers.
       assert.isAbove(partial, seeds * STEPS * 0.3)
+      assert.isAbove(layered, seeds * STEPS * 0.3)
     }).pipe(Effect.provide(layer(W, H))),
   120_000,
 )

@@ -42,6 +42,12 @@ export class CanvasHost extends Context.Service<
     readonly surface: Surface
     /** The whole surface as it is now, then the damage of every commit. */
     readonly frames: Stream.Stream<Frame>
+    /**
+     * The canvases the host keeps, as of the last frame: the base, with every
+     * element outside a layer, then one per element styled `layer: true`, in
+     * the order they are composited. Without layers the base is `surface`.
+     */
+    readonly canvases: () => ReadonlyArray<{ readonly element: Element | undefined; readonly surface: Surface }>
     /** Paints what the commits since the last frame changed now, without waiting for the frame interval. */
     readonly flush: Effect.Effect<void>
     /** The whole surface in RGBA. */
@@ -95,10 +101,82 @@ export const layer = (options: {
       const dirty = new Set<Element>()
       /** Elements whose paint changed for everything inside them too. */
       const dirtySubtrees = new Set<Element>()
-      /** Rectangles to repaint whatever the layout does, such as where a removed element was. */
-      const damage: Array<Rect.Rect> = []
       const detached = new Set<Element>()
       const decoded = new WeakMap<Uint8Array, Bitmap>()
+
+      /**
+       * The canvases: the base, with every element outside a layer, then one
+       * per layer, in tree order. Each keeps the rectangles to repaint on it.
+       * Without layers the base is the surface itself; with them, the surface
+       * is where they are composited.
+       */
+      interface Canvas {
+        readonly root: Element | undefined
+        surface: Surface
+        readonly damage: Array<Rect.Rect>
+      }
+      const base: Canvas = { root: undefined, surface, damage: [] }
+      let layers: Array<Canvas> = []
+      /** Elements styled `layer: true`, attached or not. */
+      const layerMarks = new Set<Element>()
+      let layersDirty = false
+
+      /** The canvas the element paints on. */
+      const canvasOf = (element: Element): Canvas => {
+        if (layers.length > 0)
+          for (let at: Element | undefined = element; at !== undefined; at = at.parent) {
+            const layer = Paint.isLayer(at) ? layers.find((l) => l.root === at) : undefined
+            if (layer !== undefined) return layer
+          }
+        return base
+      }
+
+      /** Where the surface must be composited again though no canvas repaints there. */
+      const recomposite: Array<Rect.Rect> = []
+
+      /**
+       * Finds the layers again. A subtree that gets a canvas of its own, or
+       * loses it, is repainted on both canvases where it lies; a layer that
+       * goes away is composited out where it was.
+       */
+      const syncLayers = () => {
+        const roots = layerMarks.size === 0 ? [] : Paint.layersOf(root)
+        if (roots.length === layers.length && roots.every((r, i) => layers[i]!.root === r)) return
+        const before = layers
+        const next = roots.map(
+          (r) => before.find((l) => l.root === r) ?? { root: r, surface: graphics.make(width, height), damage: [] },
+        )
+        for (const layer of next)
+          if (!before.includes(layer) && layer.root!.bounds !== undefined) {
+            // Its pixels move from the canvas it was on, which canvasOf still finds, to its own.
+            canvasOf(layer.root!).damage.push(layer.root!.bounds)
+            layer.damage.push(layer.root!.bounds)
+          }
+        const gone = before.filter((l) => !next.includes(l))
+        // Layers that stay but swap places are composited again where they lie.
+        const kept = before.filter((l) => next.includes(l))
+        if (kept.some((l, i) => next.filter((n) => kept.includes(n))[i] !== l))
+          for (const l of kept) if (l.root!.bounds !== undefined) recomposite.push(l.root!.bounds)
+        if (layers.length === 0 && next.length > 0) {
+          // The surface held the base: it moves to a canvas of its own.
+          const own = graphics.make(width, height)
+          own.context.drawImage(surface.canvas as Bitmap, 0, 0, width, height, 0, 0, width, height)
+          base.surface = own
+        }
+        layers = next
+        for (const layer of gone) {
+          recomposite.push(...layer.damage)
+          if (layer.root!.bounds !== undefined && attached(layer.root!)) {
+            recomposite.push(layer.root!.bounds)
+            canvasOf(layer.root!).damage.push(layer.root!.bounds)
+          }
+        }
+        if (layers.length === 0 && base.surface !== surface) {
+          // Back to the base alone: the surface becomes the base again.
+          Paint.composite(ctx, [base.surface], bounds)
+          base.surface = surface
+        }
+      }
 
       const attached = (element: Element): boolean => {
         let at: Element | undefined = element
@@ -197,8 +275,16 @@ export const layer = (options: {
             const box = { x: x + l.left, y: y + l.top, width: l.width, height: l.height }
             if (child.box === undefined || !Rect.equals(child.box, box)) {
               if (child.box?.width !== box.width || child.box.height !== box.height) child.raster = undefined
-              if (child.box !== undefined) damage.push(child.box)
-              damage.push(box)
+              const canvas = canvasOf(child)
+              if (child.box !== undefined) canvas.damage.push(child.box)
+              canvas.damage.push(box)
+              // A clip that moved changes what the layers inside it show.
+              if (child.style.overflow === "hidden")
+                for (const layer of layers)
+                  if (layer !== canvas && contains(child, layer.root!)) {
+                    if (child.box !== undefined) layer.damage.push(child.box)
+                    layer.damage.push(box)
+                  }
               child.box = box
             }
             bounds = Rect.union(bounds, walk(child, box.x, box.y))
@@ -209,23 +295,44 @@ export const layer = (options: {
         walk(root, 0, 0)
       }
 
+      const contains = (ancestor: Element, element: Element): boolean => {
+        for (let at: Element | undefined = element; at !== undefined; at = at.parent) if (at === ancestor) return true
+        return false
+      }
+
       const raster: Paint.Raster = (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box))
 
       /** Lays out and paints everything the commits since the last frame changed, as one frame. */
       const paint = (): boolean => {
         if (layoutDirty) relayout()
         layoutDirty = false
-        for (const element of dirty) if (element.box !== undefined && attached(element)) damage.push(element.box)
+        if (layersDirty) syncLayers()
+        layersDirty = false
+        for (const element of dirty)
+          if (element.box !== undefined && attached(element)) canvasOf(element).damage.push(element.box)
         for (const element of dirtySubtrees)
-          if (attached(element)) each(element, (e) => e.box !== undefined && damage.push(e.box))
+          if (attached(element)) each(element, (e) => e.box !== undefined && canvasOf(e).damage.push(e.box))
         dirty.clear()
         dirtySubtrees.clear()
         for (const element of detached) if (element.parent === undefined) element.yoga.freeRecursive()
         detached.clear()
-        const rects = Rect.merge(damage, bounds, maxRects)
-        damage.length = 0
+        const canvases = [base, ...layers]
+        // Each canvas repaints only its own damage; the surface shows all of it.
+        const rects = Rect.merge([...recomposite, ...canvases.flatMap((c) => c.damage)], bounds, maxRects)
+        recomposite.length = 0
+        for (const canvas of canvases) {
+          const own = layers.length === 0 ? rects : Rect.merge(canvas.damage, bounds, maxRects)
+          for (const rect of own) Paint.repaint(canvas.surface.context, root, rect, raster, canvas.root)
+          canvas.damage.length = 0
+        }
         if (rects.length === 0) return false
-        for (const rect of rects) Paint.repaint(ctx, root, rect, raster)
+        if (layers.length > 0)
+          for (const rect of rects)
+            Paint.composite(
+              ctx,
+              canvases.map((c) => c.surface),
+              rect,
+            )
         PubSub.publishUnsafe(frames, frameOf(rects))
         return true
       }
@@ -261,17 +368,32 @@ export const layer = (options: {
         })),
       })
 
-      const hit = (element: Element, x: number, y: number): Element | undefined => {
+      /** The innermost element of `layer`'s canvas under the point, topmost first. */
+      const hitIn = (element: Element, x: number, y: number, layer: Element | undefined): Element | undefined => {
         const box = element.box
-        if (box === undefined) return undefined
+        if (box === undefined || (element !== layer && Paint.isLayer(element))) return undefined
         const inside = Rect.containsPoint(box, x, y)
         if (element.style.overflow === "hidden" && !inside) return undefined
         for (let i = element.children.length - 1; i >= 0; i--) {
           const child = element.children[i]!
-          const found = child._tag === "Element" ? hit(child, x, y) : undefined
+          const found = child._tag === "Element" ? hitIn(child, x, y, layer) : undefined
           if (found !== undefined) return found
         }
         return inside ? element : undefined
+      }
+
+      /** The element under the point: the layers on top first, as they are composited, then the base. */
+      const hit = (x: number, y: number): Element | undefined => {
+        for (let i = layers.length - 1; i >= 0; i--) {
+          const layer = layers[i]!.root!
+          let clipped = false
+          for (let at = layer.parent; at !== undefined; at = at.parent)
+            if (at.style.overflow === "hidden" && at.box !== undefined && !Rect.containsPoint(at.box, x, y))
+              clipped = true
+          const found = clipped ? undefined : hitIn(layer, x, y, layer)
+          if (found !== undefined) return found
+        }
+        return hitIn(root, x, y, undefined)
       }
 
       /** The element from `start` up that handles `event`. */
@@ -288,7 +410,7 @@ export const layer = (options: {
 
       let pressed: Element | undefined
       const pointer = (type: "pointerdown" | "pointerup", x: number, y: number): boolean => {
-        const target = hit(root, x, y)
+        const target = hit(x, y)
         const payload = { x, y }
         if (type === "pointerdown") {
           pressed = handlerOf(target, "click")
@@ -321,6 +443,11 @@ export const layer = (options: {
           else node.style[name] = value
           if (Layout.apply(node.yoga, name, value)) layoutDirty = true
           if (name === "opacity" || name === "overflow") dirtySubtrees.add(node)
+          if (name === "layer") {
+            if (value === true) layerMarks.add(node)
+            else layerMarks.delete(node)
+            layersDirty = true
+          }
           if (name === "src") setImage(node, value)
           else if (name === "d") node.path = typeof value === "string" ? graphics.path(value) : undefined
           else if (measureKeys.has(name) && node.tag === "text") remeasure(node)
@@ -344,16 +471,18 @@ export const layer = (options: {
           }
           parent.yoga.insertChild(node.yoga, at)
           layoutDirty = true
+          if (layerMarks.size > 0) layersDirty = true
           // Painting order changed even if no box moves.
           dirtySubtrees.add(node)
         },
         remove: (node) => {
           if (node._tag === "Element") {
             each(node, (element) => {
-              if (element.box !== undefined) damage.push(element.box)
+              if (element.box !== undefined) canvasOf(element).damage.push(element.box)
               element.box = undefined
             })
             detached.add(node)
+            if (layerMarks.size > 0) layersDirty = true
           }
           detach(node)
         },
@@ -377,6 +506,7 @@ export const layer = (options: {
             Stream.concat(Stream.make(frameOf([bounds])), Stream.fromSubscription(subscription)),
           ),
         ),
+        canvases: () => [base, ...layers].map((c) => ({ element: c.root, surface: c.surface })),
         flush,
         snapshot: Effect.sync(() => ctx.getImageData(0, 0, width, height).data),
         png: surface.png,

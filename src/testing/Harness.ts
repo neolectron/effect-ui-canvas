@@ -30,9 +30,19 @@ export const freshPaint = Effect.gen(function* () {
     element.typeset.lines = undefined
   })
   // Fresh rasters too, so a stale cached one can't hide.
-  Paint.repaint(fresh.context, host.root, { x: 0, y: 0, width: fresh.width, height: fresh.height }, (element, box) =>
-    Paint.rasterize(graphics.make, element, box),
-  )
+  const all = { x: 0, y: 0, width: fresh.width, height: fresh.height }
+  const raster: Paint.Raster = (element, box) => Paint.rasterize(graphics.make, element, box)
+  // Every canvas painted anew, then composited as the host does.
+  const layers = Paint.layersOf(host.root)
+  if (layers.length === 0) Paint.repaint(fresh.context, host.root, all, raster)
+  else {
+    const canvases = [undefined, ...layers].map((layer) => {
+      const canvas = graphics.make(fresh.width, fresh.height)
+      Paint.repaint(canvas.context, host.root, all, raster, layer)
+      return canvas
+    })
+    Paint.composite(fresh.context, canvases, all)
+  }
   return fresh.context.getImageData(0, 0, fresh.width, fresh.height).data
 })
 
