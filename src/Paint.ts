@@ -3,7 +3,7 @@ import type { Context2D, Surface } from "./Graphics.ts"
 import * as Rect from "./Rect.ts"
 import type { Bitmap, LinearGradient } from "./Style.ts"
 import * as TextLayout from "./TextLayout.ts"
-import { clips, each, type Element } from "./Tree.ts"
+import { clips, type Element, stacked } from "./Tree.ts"
 
 /** The box less its border and padding. */
 const contentOf = (element: Element, box: Rect.Rect): Rect.Rect => {
@@ -46,6 +46,7 @@ const paintText = (ctx: Context2D, element: Element, content: Rect.Rect) => {
   if (lines.length === 0) return
   const lineHeight = TextLayout.lineHeightOf(style)
   ctx.font = TextLayout.fontOf(style)
+  ctx.letterSpacing = TextLayout.letterSpacingOf(style)
   ctx.fillStyle = (style.color as string | undefined) ?? "black"
   ctx.textBaseline = "middle"
   ctx.textAlign = "left"
@@ -184,12 +185,14 @@ export type Raster = (element: Element, box: Rect.Rect) => Surface
 /** Whether the element starts a layer: it and everything inside it paint on a canvas of their own. */
 export const isLayer = (element: Element): boolean => element.style.layer === true
 
-/** The elements that start a layer under `root`, in tree order: the order they are composited in, over the base. */
+/** The elements that start a layer under `root`, in paint order: the order they are composited in, over the base. */
 export const layersOf = (root: Element): Array<Element> => {
   const out: Array<Element> = []
-  each(root, (element) => {
+  const walk = (element: Element) => {
     if (element !== root && isLayer(element)) out.push(element)
-  })
+    for (const child of stacked(element)) walk(child)
+  }
+  walk(root)
   return out
 }
 
@@ -225,12 +228,10 @@ const paintElement = (
     if (Rect.isEmpty(inner)) return
     ctx.save()
     clipTo(ctx, box)
-    for (const child of element.children)
-      if (child._tag === "Element") paintElement(ctx, child, inner, opacity, raster, layer)
+    for (const child of stacked(element)) paintElement(ctx, child, inner, opacity, raster, layer)
     ctx.restore()
   } else {
-    for (const child of element.children)
-      if (child._tag === "Element") paintElement(ctx, child, clip, opacity, raster, layer)
+    for (const child of stacked(element)) paintElement(ctx, child, clip, opacity, raster, layer)
   }
 }
 

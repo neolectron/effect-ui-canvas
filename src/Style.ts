@@ -26,6 +26,17 @@ export const Spacing = Schema.Union([
 ])
 export type Spacing = typeof Spacing.Type
 
+/** One side of a margin: pixels, or `"auto"` to take the free space on that side, as in flexbox. */
+export const MarginSide = Schema.Union([Schema.Number, Schema.Literal("auto")])
+export type MarginSide = typeof MarginSide.Type
+
+/**
+ * The height of each line, as CSS `line-height`: a number multiplies the
+ * font size (`1.5` is 1.5 × `fontSize`), `"20px"` is pixels.
+ */
+export const LineHeight = Schema.Union([Schema.Number, Schema.TemplateLiteral([Schema.Number, "px"])])
+export type LineHeight = typeof LineHeight.Type
+
 const Align = Schema.Literals(["auto", "flex-start", "center", "flex-end", "stretch", "baseline"])
 
 /** The flexbox properties, laid out by Yoga. Yoga's defaults apply: `flexDirection: "column"`, `flexShrink: 0`. */
@@ -41,9 +52,29 @@ export const LayoutStyle = Schema.Struct({
   flexGrow: Schema.optional(Schema.Number),
   flexShrink: Schema.optional(Schema.Number),
   flexBasis: Schema.optional(Length),
+  /** The space between items, both ways; `rowGap` (between rows, vertical) and `columnGap` (between columns) override it. */
   gap: Schema.optional(Schema.Number),
+  rowGap: Schema.optional(Schema.Number),
+  columnGap: Schema.optional(Schema.Number),
+  /**
+   * As in CSS: a side (`paddingTop`…) wins over `paddingBlock` (top and
+   * bottom) or `paddingInline` (left and right), which win over `padding`.
+   */
   padding: Schema.optional(Spacing),
+  paddingTop: Schema.optional(Schema.Number),
+  paddingRight: Schema.optional(Schema.Number),
+  paddingBottom: Schema.optional(Schema.Number),
+  paddingLeft: Schema.optional(Schema.Number),
+  paddingInline: Schema.optional(Schema.Number),
+  paddingBlock: Schema.optional(Schema.Number),
+  /** The same precedence as padding; a side, `marginInline` and `marginBlock` also take `"auto"`. */
   margin: Schema.optional(Spacing),
+  marginTop: Schema.optional(MarginSide),
+  marginRight: Schema.optional(MarginSide),
+  marginBottom: Schema.optional(MarginSide),
+  marginLeft: Schema.optional(MarginSide),
+  marginInline: Schema.optional(MarginSide),
+  marginBlock: Schema.optional(MarginSide),
   alignItems: Schema.optional(Align),
   alignSelf: Schema.optional(Align),
   justifyContent: Schema.optional(
@@ -89,6 +120,14 @@ export const BoxPaint = Schema.Struct({
    * A change inside it repaints only that canvas: for parts that animate.
    */
   layer: Schema.optional(Schema.Boolean),
+  /**
+   * The order among its siblings: a higher one paints over a lower one and is
+   * hit first; equal ones keep tree order (0 by default). It never sends an
+   * element below its parent or out of it: every element stacks its own
+   * children. Layers are composited in this order too, over everything
+   * outside them.
+   */
+  zIndex: Schema.optional(Schema.Int),
   /** Paint over the element's own while the pointer is over it or an element inside it. */
   hover: Schema.optional(StatePaint),
   /** Paint over the element's own, and its `hover`, while it is pressed. */
@@ -105,8 +144,10 @@ export const TextPaint = Schema.Struct({
   fontSize: Schema.optional(Schema.Number),
   fontWeight: Schema.optional(Schema.Union([Schema.Number, Schema.Literals(["normal", "bold"])])),
   fontFamily: Schema.optional(Schema.String),
-  /** The height of each line, in pixels: 1.25 × `fontSize` by default. */
-  lineHeight: Schema.optional(Schema.Number),
+  /** A multiple of `fontSize` (`1.5`) or pixels (`"20px"`); by default 1.25 × `fontSize`, rounded up to a whole pixel. */
+  lineHeight: Schema.optional(LineHeight),
+  /** Extra space after each character, in pixels, as CSS `letter-spacing` (negative tightens). */
+  letterSpacing: Schema.optional(Schema.Number),
   textAlign: Schema.optional(Schema.Literals(["left", "center", "right"])),
   /**
    * As in CSS: `"normal"` collapses spaces and newlines and wraps; `"nowrap"`

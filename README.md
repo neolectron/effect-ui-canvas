@@ -60,16 +60,20 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
 - **Elements**: `box`, `text`, `image`, `path`, defined as an effect/ui vocabulary, so `h.box` & co. are typed in
   any `Canvas.component`.
 - **Style** with `.style({...})`, typed per element (Schemas in [Style.ts](src/Style.ts)):
-  - layout (Yoga): `width`, `height`, `min/max*`, `flexDirection`, `flexGrow/Shrink/Basis`, `flexWrap`, `gap`,
-    `padding`, `margin`, `alignItems`, `alignSelf`, `justifyContent`, `position: "absolute"` with
-    `top/right/bottom/left`, `overflow: "hidden" | "scroll"`, `borderWidth`. Numbers are pixels; `"50%"` and
-    `"auto"` work.
+  - layout (Yoga): `width`, `height`, `min/max*`, `flexDirection`, `flexGrow/Shrink/Basis`, `flexWrap`,
+    `alignItems`, `alignSelf`, `justifyContent`, `position: "absolute"` with `top/right/bottom/left`,
+    `overflow: "hidden" | "scroll"`, `borderWidth`. Numbers are pixels; `"50%"` and `"auto"` work.
+  - spacing, with CSS's names and precedence (below): `padding` and `margin` (one value, `[vertical, horizontal]`
+    or `[top, right, bottom, left]`), their sides `paddingTop/Right/Bottom/Left`, `marginTop/Right/Bottom/Left`,
+    their logical pairs `paddingInline`/`paddingBlock`, `marginInline`/`marginBlock`; `gap`, `rowGap`,
+    `columnGap`. A margin side or pair also takes `"auto"`.
   - paint: `background` (a colour or `{ angle, stops }` linear gradient), `borderRadius`, `borderColor`,
-    `opacity` (applies to the subtree), `layer: true` (a canvas of its own, below).
+    `opacity` (applies to the subtree), `layer: true` (a canvas of its own, below), `zIndex` (order among
+    siblings, below).
   - states: `hover: {...}` and `active: {...}` take paint (`background`, `borderColor`, `borderRadius`,
     `opacity`, `color`, `fill`, `stroke`) shown while the pointer is over the element or presses it.
-  - text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `lineHeight`, `textAlign`,
-    `whiteSpace: "normal" | "nowrap" | "pre-wrap"`, `maxLines`.
+  - text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `lineHeight` (`1.5` × `fontSize`, or `"20px"`),
+    `letterSpacing` (pixels), `textAlign`, `whiteSpace: "normal" | "nowrap" | "pre-wrap"`, `maxLines`.
   - image: `src` (encoded bytes, decoded once, or a decoded image) and `fit: "contain" | "cover" | "fill"`.
   - path: SVG `d`, `viewBox`, `fill`, `stroke`, `strokeWidth`, `lineCap`, `lineJoin`.
 - **Frames**: `host.frames` is a `Stream<Frame>`; `Frame = { damage: Rect[], patches: { rect, rgba }[] }`.
@@ -83,6 +87,33 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
 - **Backends**: `NodeGraphics.layer()` on [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas) (Skia), with
   DejaVu Sans bundled as the default font so text looks the same everywhere; `BrowserGraphics.layer` on
   `OffscreenCanvas`. Both implement one small `Graphics` service, so another backend is a Layer.
+
+### Spacing, line height and stacking
+
+| Property                                    | Means                                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------------------- |
+| `padding`, `margin`                         | all sides; `[vertical, horizontal]`; `[top, right, bottom, left]`               |
+| `paddingInline`, `marginInline`             | left and right (horizontal, left-to-right text)                                 |
+| `paddingBlock`, `marginBlock`               | top and bottom                                                                  |
+| `paddingTop` … `paddingLeft`, `marginTop` … | one side                                                                        |
+| `gap`; `rowGap`, `columnGap`                | between items both ways; between rows (vertical) or columns only                |
+| `lineHeight: 1.5`                           | 1.5 × `fontSize`, as CSS's unitless `line-height`                               |
+| `lineHeight: "20px"`                        | 20 pixels                                                                       |
+| no `lineHeight`                             | 1.25 × `fontSize`, rounded up to a whole pixel (standing for CSS's `normal`)    |
+| `letterSpacing: 2`                          | 2 pixels after each character, as the canvas's `letterSpacing` draws it         |
+| `zIndex: 1`                                 | paints over, and is hit before, siblings with a lower one; ties keep tree order |
+
+A more specific property wins whatever order it is set in: a side over its pair, a pair over the shorthand,
+`rowGap`/`columnGap` over `gap`. Removing the specific one brings back the one it overrode.
+
+`lineHeight` follows CSS: a bare number is a multiple of the font size, which is what a design system's
+line-height tokens (`1.5`, `1.25`) mean, and it stays right when the font size changes. Pixels are a string,
+`"20px"`, so a number is never ambiguous. The cost: a fixed pixel height is spelled as a string, and a
+multiple can give a fractional line (14 × 1.5 = 21, but 13 × 1.5 = 19.5), which is laid out and painted as is.
+
+`zIndex` orders siblings only. Every element stacks its own children, as if each were a CSS stacking context:
+a child never paints below its parent or above its parent's siblings, whatever its `zIndex`. Layers are
+composited in the same order.
 
 ## How damage tracking works
 
@@ -125,9 +156,12 @@ Two rules keep it exact:
 
 The proof is a test, not this paragraph: [CanvasHost.oracle.test.ts](src/CanvasHost.oracle.test.ts) runs 64
 seeded random trees through 40 random steps each: style changes (layers, scroll containers, states, fractional
-borders included), long, multi-line, CJK and emoji text, inserts, removals, reorders, moves, and, for a quarter of
-the steps, wheel and pointer input at random elements. After every step:
+borders, padding and margin sides and pairs, auto margins, row and column gaps, `zIndex`, line heights as
+multiples and pixels, letter spacing included), long, multi-line, CJK and emoji text, inserts, removals,
+reorders, moves, and, for a quarter of the steps, wheel and pointer input at random elements. After every step:
 
+- every element's Yoga style must equal a fresh node's given the element's whole style at once, so a
+  property removed without bringing back the one it overrode shows;
 - the layout must equal a fresh one, with every text measured anew (trees with a percentage height of an
   auto-height parent are skipped: Yoga lays those out differently depending on history);
 - the incrementally painted surface must equal a fresh paint **pixel for pixel**: every canvas painted from
@@ -215,6 +249,12 @@ In the browser example (Chrome, 800×480, ticking 4 times a second, the spinner 
 - `opacity` multiplies the alpha of each element below it; overlapping children are not composited as a group.
 - Paths are clipped to their box: give a stroke room with the `viewBox` or padding.
 - No style inheritance: set `color` and `fontSize` on each `text`.
+- Logical properties (`paddingInline`, `marginBlock`…) assume horizontal, left-to-right text: inline is left and
+  right. Padding and margin take pixels (and `"auto"` for margins), not percentages.
+- `lineHeight` has no `normal` keyword: leaving it out gives 1.25 × `fontSize` rounded up. `letterSpacing` is
+  in pixels only, not `em`; the canvas adds it after the last character too, so it counts in the text's width.
+- `zIndex` orders siblings within their parent; there is no CSS stacking-context escape (no negative `zIndex`
+  under the parent's background, no child over its parent's siblings). `hover` and `active` can't change it.
 - At most 4 damage rectangles per frame (`maxRects`): many scattered changes merge into larger rectangles.
 - A layer is a full-size canvas (width × height × 4 bytes) and the surface becomes a composite of all of them:
   use layers for the few parts that animate, not for everything.

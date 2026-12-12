@@ -1,4 +1,5 @@
 import { Effect, Layer, Stream } from "effect"
+import { Edge, Gutter } from "yoga-layout"
 import { CanvasHost, type Frame, layer as canvasLayer, mount } from "../CanvasHost.ts"
 import { Graphics } from "../Graphics.ts"
 import * as NodeGraphics from "../NodeGraphics.ts"
@@ -46,6 +47,54 @@ export const freshPaint = Effect.gen(function* () {
   return fresh.context.getImageData(0, 0, fresh.width, fresh.height).data
 })
 
+const allEdges = [
+  Edge.Left,
+  Edge.Top,
+  Edge.Right,
+  Edge.Bottom,
+  Edge.Start,
+  Edge.End,
+  Edge.Horizontal,
+  Edge.Vertical,
+  Edge.All,
+]
+
+/** Everything a Yoga node was told about its style, as text to compare. */
+const yogaStyleOf = (node: Layout.YogaNode): string =>
+  JSON.stringify({
+    size: [node.getWidth(), node.getHeight(), node.getMinWidth(), node.getMinHeight()],
+    max: [node.getMaxWidth(), node.getMaxHeight(), node.getFlexBasis()],
+    flex: [node.getFlexDirection(), node.getFlexWrap(), node.getFlexGrow(), node.getFlexShrink()],
+    align: [node.getAlignItems(), node.getAlignSelf(), node.getJustifyContent()],
+    position: [node.getPositionType(), node.getOverflow(), ...allEdges.map((e) => node.getPosition(e))],
+    padding: allEdges.map((e) => node.getPadding(e)),
+    margin: allEdges.map((e) => node.getMargin(e)),
+    border: allEdges.map((e) => node.getBorder(e)),
+    gap: [Gutter.All, Gutter.Row, Gutter.Column].map((g) => node.getGap(g)),
+  })
+
+/**
+ * The elements whose Yoga style differs from a fresh node's given the
+ * element's whole style at once: what a property applied out of order, or one
+ * removed without bringing back the one it overrode, leaves behind.
+ */
+export const staleYogaStyles = Effect.gen(function* () {
+  const host = yield* CanvasHost
+  const stale: Array<string> = []
+  each(host.root, (element) => {
+    if (element === host.root) return
+    const fresh = Layout.makeNode()
+    for (const name of Object.keys(element.style)) Layout.apply(fresh, name, element.style)
+    const want = yogaStyleOf(fresh)
+    fresh.free()
+    if (yogaStyleOf(element.yoga) !== want)
+      stale.push(
+        `${element.tag} ${JSON.stringify(element.style)}: yoga style ${yogaStyleOf(element.yoga)}, fresh ${want}`,
+      )
+  })
+  return stale
+})
+
 /**
  * Lays the current tree out again from scratch, every text and image measured
  * anew, and returns the elements whose box differs from the one the host
@@ -53,13 +102,13 @@ export const freshPaint = Effect.gen(function* () {
  */
 export const freshLayout = Effect.gen(function* () {
   const host = yield* CanvasHost
+  const stale: Array<string> = []
   each(host.root, (element) => {
     element.typeset.prepared = undefined
     element.typeset.lines = undefined
     if (element.tag === "text" || element.tag === "image") element.yoga.markDirty()
   })
   Layout.calculate(host.root.yoga, host.surface.width, host.surface.height)
-  const stale: Array<string> = []
   const walk = (element: Element, x: number, y: number) => {
     for (const child of element.children) {
       if (child._tag !== "Element") continue

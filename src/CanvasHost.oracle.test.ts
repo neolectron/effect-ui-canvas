@@ -6,7 +6,7 @@ import { CanvasHost, type Frame, mount } from "./CanvasHost.ts"
 import { Graphics } from "./Graphics.ts"
 import * as Paint from "./Paint.ts"
 import * as Rect from "./Rect.ts"
-import { freshLayout, freshPaint, layer, mountScene } from "./testing/Harness.ts"
+import { freshLayout, freshPaint, layer, mountScene, staleYogaStyles } from "./testing/Harness.ts"
 import { Message, Scene, type SceneNode } from "./testing/Scene.ts"
 import { each, type Element } from "./Tree.ts"
 
@@ -50,8 +50,18 @@ const generator = (random: () => number, bitmap: unknown) => {
       () => ["flexDirection", pick(["row", "column", undefined])],
       () => ["flexGrow", pick([0, 1, undefined])],
       () => ["gap", pick([0, int(1, 6), undefined])],
+      () => [pick(["rowGap", "columnGap"]), pick([0, int(1, 8), undefined])],
       () => ["padding", pick([0, int(1, 6), [int(0, 4), int(0, 4)], undefined])],
+      () => [
+        pick(["paddingTop", "paddingRight", "paddingBottom", "paddingLeft", "paddingInline", "paddingBlock"]),
+        pick([0, int(1, 8), undefined]),
+      ],
       () => ["margin", pick([0, int(1, 4), undefined])],
+      () => [
+        pick(["marginTop", "marginRight", "marginBottom", "marginLeft", "marginInline", "marginBlock"]),
+        pick([0, int(1, 6), "auto", undefined]),
+      ],
+      () => ["zIndex", pick([-1, 0, 1, 2, undefined])],
       () => ["alignItems", pick(["flex-start", "center", "stretch", undefined])],
       () => ["justifyContent", pick(["flex-start", "center", "space-between", undefined])],
       () => ["position", pick(["absolute", "relative", undefined])],
@@ -92,7 +102,8 @@ const generator = (random: () => number, bitmap: unknown) => {
         () => ["textAlign", pick(["left", "center", "right", undefined])],
         () => ["maxLines", pick([1, 2, undefined])],
         () => ["whiteSpace", pick(["normal", "nowrap", "pre-wrap", undefined])],
-        () => ["lineHeight", pick([undefined, int(10, 24)])],
+        () => ["lineHeight", pick([undefined, `${int(10, 24)}px`, pick([0.9, 1, 1.25, 1.5, 1.7])])],
+        () => ["letterSpacing", pick([undefined, 0, 0.5, int(1, 4), -1])],
       ],
       image: [() => ["fit", pick(["contain", "cover", "fill", undefined])]],
       path: [
@@ -254,6 +265,8 @@ const sequence = (seed: number, bitmap: unknown) => {
 const check = Effect.fnUntraced(function* (seed: number, step: number, tree: SceneNode, device: Uint8ClampedArray) {
   // Yoga lays out a percentage of a height that depends on the children differently
   // depending on what it laid out before; such trees aren't compared with a fresh layout.
+  const styles = yield* staleYogaStyles
+  assert.deepStrictEqual(styles, [], `seed ${seed} step ${step}: stale yoga style ${styles.join(" | ")}`)
   if (!hasPercentHeight(tree)) {
     const stale = yield* freshLayout
     assert.deepStrictEqual(stale, [], `seed ${seed} step ${step}: stale layout ${stale.join(" | ")}`)

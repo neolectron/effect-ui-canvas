@@ -9,6 +9,7 @@
 import { layoutWithLines, prepareWithSegments, type PreparedTextWithSegments } from "@chenglou/pretext"
 import { Schema } from "effect"
 import type { Context2D } from "./Graphics.ts"
+import type { LineHeight } from "./Style.ts"
 import type { Element } from "./Tree.ts"
 import { textOf } from "./Tree.ts"
 
@@ -20,10 +21,21 @@ export const fontOf = (style: Record<string, unknown>): string =>
     (style.fontFamily as string | undefined) ?? defaultFont.family
   }`
 
-/** The height of one line: `lineHeight`, or 1.25 × the font size. */
-export const lineHeightOf = (style: Record<string, unknown>): number =>
-  (style.lineHeight as number | undefined) ??
-  Math.ceil(((style.fontSize as number | undefined) ?? defaultFont.size) * 1.25)
+/**
+ * The height of one line, as CSS computes `line-height`: a number times the
+ * font size, `"20px"` as it is, and by default 1.25 × the font size rounded
+ * up, standing for `normal`.
+ */
+export const lineHeightOf = (style: Record<string, unknown>): number => {
+  const fontSize = (style.fontSize as number | undefined) ?? defaultFont.size
+  const lineHeight = style.lineHeight as LineHeight | undefined
+  if (lineHeight === undefined) return Math.ceil(fontSize * 1.25)
+  return typeof lineHeight === "number" ? lineHeight * fontSize : Number.parseFloat(lineHeight)
+}
+
+/** The canvas `letterSpacing` of a text style. */
+export const letterSpacingOf = (style: Record<string, unknown>): string =>
+  `${(style.letterSpacing as number | undefined) ?? 0}px`
 
 /** One line as it is painted: its text, and its width without the spaces that hang past its end. */
 export const Line = Schema.Struct({ text: Schema.String, width: Schema.Number })
@@ -51,10 +63,11 @@ export const prepared = (element: Element): PreparedTextWithSegments => {
   const text = textOf(element)
   const font = fontOf(element.style)
   const whiteSpace = whiteSpaceOf(element.style) === "pre-wrap" ? "pre-wrap" : "normal"
-  const key = `${font}\u0000${whiteSpace}\u0000${text}`
+  const letterSpacing = (element.style.letterSpacing as number | undefined) ?? 0
+  const key = `${font}\u0000${whiteSpace}\u0000${letterSpacing}\u0000${text}`
   const cache = element.typeset
   if (cache.prepared?.key !== key) {
-    cache.prepared = { key, value: prepareWithSegments(text, font, { whiteSpace }) }
+    cache.prepared = { key, value: prepareWithSegments(text, font, { whiteSpace, letterSpacing }) }
     cache.lines = undefined
   }
   return cache.prepared.value
@@ -107,6 +120,7 @@ export const lines = (element: Element, maxWidth: number, ctx: Context2D): Lines
     if (last >= 0 && (all.length > shown.length || shown[last]!.width > maxWidth)) {
       ctx.save()
       ctx.font = fontOf(style)
+      ctx.letterSpacing = letterSpacingOf(style)
       shown[last] = ellipsize(ctx, shown[last]!.text, maxWidth)
       ctx.restore()
     }

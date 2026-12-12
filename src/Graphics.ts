@@ -52,6 +52,8 @@ export interface Context2D {
   font: string
   textAlign: string
   textBaseline: string
+  /** CSS `letter-spacing`, such as `"2px"`. */
+  letterSpacing: string
 }
 
 /** A pixel surface and its 2D context. */

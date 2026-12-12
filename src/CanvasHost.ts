@@ -16,7 +16,7 @@ import * as Paint from "./Paint.ts"
 import * as Rect from "./Rect.ts"
 import * as TextLayout from "./TextLayout.ts"
 import type { Bitmap } from "./Style.ts"
-import { clips, each, Element, type Node, Text } from "./Tree.ts"
+import { clips, each, Element, type Node, stacked, Text } from "./Tree.ts"
 
 /** The pixels of one damaged rectangle, as they are after the commit, row by row in RGBA. */
 export const Patch = Schema.Struct({
@@ -32,7 +32,15 @@ export const Frame = Schema.Struct({
 })
 export type Frame = typeof Frame.Type
 
-const measureKeys = new Set(["fontSize", "fontWeight", "fontFamily", "lineHeight", "whiteSpace", "maxLines"])
+const measureKeys = new Set([
+  "fontSize",
+  "fontWeight",
+  "fontFamily",
+  "lineHeight",
+  "letterSpacing",
+  "whiteSpace",
+  "maxLines",
+])
 
 export class CanvasHost extends Context.Service<
   CanvasHost,
@@ -440,9 +448,9 @@ export const layer = (options: {
         if (box === undefined || (element !== layer && Paint.isLayer(element))) return undefined
         const inside = Rect.containsPoint(box, x, y)
         if (clips(element) && !inside) return undefined
-        for (let i = element.children.length - 1; i >= 0; i--) {
-          const child = element.children[i]!
-          const found = child._tag === "Element" ? hitIn(child, x, y, layer) : undefined
+        const children = stacked(element)
+        for (let i = children.length - 1; i >= 0; i--) {
+          const found = hitIn(children[i]!, x, y, layer)
           if (found !== undefined) return found
         }
         return inside ? element : undefined
@@ -520,8 +528,10 @@ export const layer = (options: {
         if (Equal.equals(node.style[name], value)) return
         if (value === undefined) delete node.style[name]
         else node.style[name] = value
-        if (Layout.apply(node.yoga, name, value)) layoutDirty = true
-        if (name === "opacity" || name === "overflow") dirtySubtrees.add(node)
+        if (Layout.apply(node.yoga, name, node.style)) layoutDirty = true
+        // `zIndex` changes what it paints over and under: its whole subtree is repainted where it lies.
+        if (name === "opacity" || name === "overflow" || name === "zIndex") dirtySubtrees.add(node)
+        if (name === "zIndex" && layerMarks.size > 0) layersDirty = true
         if (name === "layer") {
           if (value === true) layerMarks.add(node)
           else layerMarks.delete(node)

@@ -204,7 +204,7 @@ export const Dashboard = Canvas.component({ name: "Dashboard", model: Model, mes
                 }),
               ),
             ),
-            h.text.style({ color: palette.text, fontSize: 13, lineHeight: 19, maxLines: 5 }).children(about),
+            h.text.style({ color: palette.text, fontSize: 13, lineHeight: "19px", maxLines: 5 }).children(about),
           ),
         ),
         h.box

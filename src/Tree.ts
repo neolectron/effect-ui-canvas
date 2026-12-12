@@ -67,6 +67,24 @@ export const textOf = (element: Element): string => {
 export const clips = (element: Element): boolean =>
   element.style.overflow === "hidden" || element.style.overflow === "scroll"
 
+const zIndexOf = (node: Element): number => (node.style.zIndex as number | undefined) ?? 0
+
+/**
+ * The element's child elements in the order they paint, back to front: by
+ * `zIndex`, and in tree order among equals (a stable sort). Hit-testing goes
+ * through them front to back.
+ */
+export const stacked = (element: Element): Array<Element> => {
+  const children: Array<Element> = []
+  let sorted = true
+  for (const child of element.children)
+    if (child._tag === "Element") {
+      if (children.length > 0 && zIndexOf(child) < zIndexOf(children[children.length - 1]!)) sorted = false
+      children.push(child)
+    }
+  return sorted ? children : children.sort((a, b) => zIndexOf(a) - zIndexOf(b))
+}
+
 /** Every element of a subtree, the root first. */
 export const each = (element: Element, f: (element: Element) => void): void => {
   f(element)
