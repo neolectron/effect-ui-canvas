@@ -8,9 +8,13 @@ import * as Rect from "../Rect.ts"
 import { each, type Element } from "../Tree.ts"
 import { Message, Scene, type SceneNode } from "./Scene.ts"
 
-/** A canvas host on a `width` × `height` Skia surface, with `Graphics` for fresh surfaces. */
-export const layer = (width: number, height: number, maxRects?: number) =>
-  canvasLayer({ width, height, maxRects }).pipe(Layer.provideMerge(NodeGraphics.layer()))
+/**
+ * A canvas host on a `width` × `height` Skia surface, with `Graphics` for
+ * fresh surfaces. It paints after every tick (`maxFps: Infinity`) unless
+ * given a rate, so a test needn't wait out the frame interval.
+ */
+export const layer = (width: number, height: number, maxRects?: number, maxFps = Infinity) =>
+  canvasLayer({ width, height, maxRects, maxFps }).pipe(Layer.provideMerge(NodeGraphics.layer()))
 
 /** Lets the renderer flush what the last messages changed. */
 export const settle = Effect.sleep("2 millis")
@@ -66,7 +70,7 @@ export const pixel = (rgba: Uint8ClampedArray, width: number, x: number, y: numb
   return [rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]]
 }
 
-/** Collects every frame the host publishes; `take` waits for the renderer, then returns the frames since the last call. */
+/** Collects every frame the host publishes; `take` waits for the renderer, paints, then returns the frames since the last call. */
 export const watchFrames = Effect.gen(function* () {
   const host = yield* CanvasHost
   const frames: Array<Frame> = []
@@ -75,7 +79,8 @@ export const watchFrames = Effect.gen(function* () {
     Effect.forkScoped,
   )
   yield* settle
-  return { take: Effect.map(settle, () => frames.splice(0)) }
+  // Paints what the renderer committed, then hands over the frames.
+  return { take: Effect.map(Effect.andThen(settle, host.flush), () => frames.splice(0)) }
 })
 
 /**

@@ -165,7 +165,10 @@ const program = Effect.gen(function* () {
       const r = yield* run(surface, update).pipe(
         Effect.scoped,
         Effect.provide(
-          layer({ width: surface.width, height: surface.height }).pipe(Layer.provideMerge(NodeGraphics.layer())),
+          // Uncapped, so the end-to-end time doesn't include waiting for the next frame.
+          layer({ width: surface.width, height: surface.height, maxFps: Infinity }).pipe(
+            Layer.provideMerge(NodeGraphics.layer()),
+          ),
         ),
       )
       yield* Console.log(

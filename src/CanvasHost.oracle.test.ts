@@ -1,9 +1,11 @@
 import { assert, it } from "@effect/vitest"
-import { Config, Effect } from "effect"
-import type { Frame } from "./CanvasHost.ts"
+import { Config, Effect, Layer, Stream } from "effect"
+import { TestClock } from "effect/testing"
+import { Renderer } from "effect/ui"
+import { CanvasHost, type Frame, mount } from "./CanvasHost.ts"
 import { Graphics } from "./Graphics.ts"
 import { freshLayout, freshPaint, layer, mountScene } from "./testing/Harness.ts"
-import type { SceneNode } from "./testing/Scene.ts"
+import { Message, Scene, type SceneNode } from "./testing/Scene.ts"
 
 const W = 160
 const H = 120
@@ -183,69 +185,139 @@ const applyFrame = (device: Uint8ClampedArray, frame: Frame) => {
 const Seeds = Config.Int("SEEDS").pipe(Config.withDefault(64))
 const STEPS = 40
 
+/** A 6 × 4 sprite, half purple, half transparent, for the images. */
+const sprite = Effect.gen(function* () {
+  const surface = (yield* Graphics).make(6, 4)
+  surface.context.fillStyle = "#a855f7"
+  surface.context.rect(0, 0, 3, 4)
+  surface.context.fill()
+  return surface.canvas
+})
+
+/** The random tree of `seed`, and its mutations. */
+const sequence = (seed: number, bitmap: unknown) => {
+  const { node, mutate } = generator(prng(seed), bitmap)
+  const tree: SceneNode = {
+    key: "root",
+    tag: "box",
+    style: { width: W, height: H, flexDirection: "row" },
+    children: [node(1), node(1), node(1)],
+  }
+  return { tree, mutate }
+}
+
+/**
+ * Checks the host after a step: its layout against a fresh one, its surface
+ * against a fresh full paint, and a device copy built only from patches
+ * against the same.
+ */
+const check = Effect.fnUntraced(function* (seed: number, step: number, tree: SceneNode, device: Uint8ClampedArray) {
+  // Yoga lays out a percentage of a height that depends on the children differently
+  // depending on what it laid out before; such trees aren't compared with a fresh layout.
+  if (!hasPercentHeight(tree)) {
+    const stale = yield* freshLayout
+    assert.deepStrictEqual(stale, [], `seed ${seed} step ${step}: stale layout ${stale.join(" | ")}`)
+  }
+  const host = yield* CanvasHost
+  const snapshot = yield* host.snapshot
+  const fresh = yield* freshPaint
+  const off = diff(snapshot, fresh)
+  assert.strictEqual(
+    off.count,
+    0,
+    `seed ${seed} step ${step}: ${off.count} bytes differ, first at ${off.first?.x},${off.first?.y}`,
+  )
+  const mirror = diff(device, fresh)
+  assert.strictEqual(mirror.count, 0, `seed ${seed} step ${step}: device copy is off by ${mirror.count} bytes`)
+})
+
 it.live(
   `incremental paint equals a fresh full paint, pixel for pixel (64 seeds × ${STEPS} random mutations)`,
   () =>
     Effect.gen(function* () {
-      const SEEDS = yield* Seeds
-      const graphics = yield* Graphics
-      const sprite = graphics.make(6, 4)
-      sprite.context.fillStyle = "#a855f7"
-      sprite.context.rect(0, 0, 3, 4)
-      sprite.context.fill()
+      const seeds = yield* Seeds
+      const bitmap = yield* sprite
       let partial = 0
-      for (let seed = 1; seed <= SEEDS; seed++) {
-        const random = prng(seed)
-        const { node, mutate } = generator(random, sprite.canvas)
-        let tree: SceneNode = {
-          key: "root",
-          tag: "box",
-          style: { width: W, height: H, flexDirection: "row" },
-          children: [node(1), node(1), node(1)],
-        }
+      for (let seed = 1; seed <= seeds; seed++) {
+        let { tree, mutate } = sequence(seed, bitmap)
         yield* Effect.scoped(
           Effect.gen(function* () {
             const scene = yield* mountScene(tree)
-            const device = new Uint8ClampedArray(W * H * 4)
-            const check = Effect.fnUntraced(function* (step: number) {
-              // Yoga lays out a percentage of a height that depends on the children differently
-              // depending on what it laid out before; such trees aren't compared with a fresh layout.
-              if (!hasPercentHeight(tree)) {
-                const stale = yield* freshLayout
-                assert.deepStrictEqual(stale, [], `seed ${seed} step ${step}: stale layout ${stale.join(" | ")}`)
-              }
-              const snapshot = yield* scene.host.snapshot
-              const fresh = yield* freshPaint
-              const off = diff(snapshot, fresh)
-              assert.strictEqual(
-                off.count,
-                0,
-                `seed ${seed} step ${step}: ${off.count} bytes differ, first at ${off.first?.x},${off.first?.y}`,
-              )
-              const mirror = diff(device, fresh)
-              assert.strictEqual(
-                mirror.count,
-                0,
-                `seed ${seed} step ${step}: device copy is off by ${mirror.count} bytes`,
-              )
-            })
             // Seed the device copy with a full snapshot, then only ever apply patches.
-            device.set(yield* scene.host.snapshot)
-            yield* check(0)
+            const device = new Uint8ClampedArray(yield* scene.host.snapshot)
+            yield* check(seed, 0, tree, device)
             for (let step = 1; step <= STEPS; step++) {
               tree = mutate(tree)
-              const got = yield* scene.set(tree)
-              for (const frame of got) {
+              for (const frame of yield* scene.set(tree)) {
                 if (frame.damage.reduce((sum, r) => sum + r.width * r.height, 0) < W * H) partial++
                 applyFrame(device, frame)
               }
-              yield* check(step)
+              yield* check(seed, step, tree, device)
             }
           }),
         )
       }
       // The sequences must mostly exercise partial repaints, not full ones.
-      assert.isAbove(partial, SEEDS * STEPS * 0.3)
+      assert.isAbove(partial, seeds * STEPS * 0.3)
     }).pipe(Effect.provide(layer(W, H))),
   120_000,
+)
+
+it.effect(
+  "at 60 fps, commits coalesced into one frame still paint exactly (16 seeds × 20 frames of 1–4 updates)",
+  () => {
+    let commits = 0
+    // Counts the renderer's commits, to prove several went into one frame.
+    const counting = Layer.effect(
+      Renderer.Renderer,
+      Effect.gen(function* () {
+        const renderer = yield* Renderer.Renderer
+        return {
+          ...renderer,
+          host: {
+            ...renderer.host,
+            commit: () => {
+              commits++
+              renderer.host.commit?.()
+            },
+          },
+        }
+      }),
+    )
+    return Effect.gen(function* () {
+      const host = yield* CanvasHost
+      const bitmap = yield* sprite
+      let frameCount = 0
+      for (let seed = 1; seed <= 16; seed++) {
+        let { tree, mutate } = sequence(seed, bitmap)
+        const burst = prng(seed + 1000)
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const root = yield* mount(Scene, { scene: tree })
+            const frames: Array<Frame> = []
+            yield* host.frames.pipe(
+              Stream.drop(1),
+              Stream.runForEach((frame) => Effect.sync(() => frames.push(frame))),
+              Effect.forkScoped,
+            )
+            yield* Effect.yieldNow
+            const device = new Uint8ClampedArray(yield* host.snapshot)
+            for (let step = 1; step <= 20; step++) {
+              for (let k = 1 + Math.floor(burst() * 4); k > 0; k--) {
+                tree = mutate(tree)
+                root.send(Message.Set({ scene: tree }))
+                yield* TestClock.adjust("2 millis")
+              }
+              yield* TestClock.adjust("17 millis")
+              frameCount += frames.length
+              for (const frame of frames.splice(0)) applyFrame(device, frame)
+              yield* check(seed, step, tree, device)
+            }
+          }),
+        )
+      }
+      assert.isAbove(commits, frameCount * 1.5, "most frames carry several commits")
+    }).pipe(Effect.provide(counting.pipe(Layer.provideMerge(layer(W, H, 4, 60)))))
+  },
+  60_000,
 )

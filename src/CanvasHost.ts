@@ -6,7 +6,7 @@
  * those, and publishes them as a `Frame`.
  */
 // oxlint-disable typescript/no-explicit-any -- effect/ui's builder and handler generics are invariant; its own vocabularies (Html, OpenTui) write "any builder" with any.
-import { Context, Effect, Equal, Layer, PubSub, Schema, type Scope, Stream } from "effect"
+import { Clock, Context, Effect, Equal, Layer, PubSub, Queue, Schema, type Scope, Stream } from "effect"
 import { type Component, Renderer, type View } from "effect/ui"
 import { MeasureMode } from "yoga-layout"
 import * as Canvas from "./Canvas.ts"
@@ -42,6 +42,8 @@ export class CanvasHost extends Context.Service<
     readonly surface: Surface
     /** The whole surface as it is now, then the damage of every commit. */
     readonly frames: Stream.Stream<Frame>
+    /** Paints what the commits since the last frame changed now, without waiting for the frame interval. */
+    readonly flush: Effect.Effect<void>
     /** The whole surface in RGBA. */
     readonly snapshot: Effect.Effect<Uint8ClampedArray<ArrayBuffer>>
     readonly png: Effect.Effect<Uint8Array, GraphicsError>
@@ -57,12 +59,19 @@ export class CanvasHost extends Context.Service<
 
 /**
  * A surface of `width` × `height` pixels with the canvas host on it, for
- * `mount`. `maxRects` caps the damage rectangles of one commit (4 by default).
+ * `mount`. `maxRects` caps the damage rectangles of one frame (4 by default).
+ *
+ * Commits don't paint at once. Each one adds its damage, and the host paints
+ * them all as one frame once the commits of the current tick are in, and no
+ * sooner than `1000 / maxFps` ms after the last frame (60 by default;
+ * `Infinity` paints after every tick). Waiting goes through Effect's `Clock`,
+ * so a `TestClock` drives it.
  */
 export const layer = (options: {
   readonly width: number
   readonly height: number
   readonly maxRects?: number | undefined
+  readonly maxFps?: number | undefined
 }): Layer.Layer<CanvasHost | Renderer.Renderer | Canvas.Host, never, Graphics> =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -202,7 +211,8 @@ export const layer = (options: {
 
       const raster: Paint.Raster = (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box))
 
-      const commit = () => {
+      /** Lays out and paints everything the commits since the last frame changed, as one frame. */
+      const paint = (): boolean => {
         if (layoutDirty) relayout()
         layoutDirty = false
         for (const element of dirty) if (element.box !== undefined && attached(element)) damage.push(element.box)
@@ -214,10 +224,34 @@ export const layer = (options: {
         detached.clear()
         const rects = Rect.merge(damage, bounds, maxRects)
         damage.length = 0
-        if (rects.length === 0) return
+        if (rects.length === 0) return false
         for (const rect of rects) Paint.repaint(ctx, root, rect, raster)
         PubSub.publishUnsafe(frames, frameOf(rects))
+        return true
       }
+
+      // A commit wakes the painter; commits that come while it waits ride along.
+      const wake = yield* Queue.sliding<void>(1)
+      const commit = () => {
+        Queue.offerUnsafe(wake, undefined)
+      }
+      const interval = 1000 / (options.maxFps ?? 60)
+      let last = -Infinity
+      const flush = Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.sync(() => {
+          if (paint()) last = now
+        }),
+      )
+      yield* Queue.take(wake).pipe(
+        // The rest of this tick's commits.
+        Effect.andThen(Effect.yieldNow),
+        Effect.andThen(Clock.currentTimeMillis),
+        Effect.flatMap((now) => (last + interval > now ? Effect.sleep(last + interval - now) : Effect.void)),
+        Effect.andThen(Queue.clear(wake)),
+        Effect.andThen(flush),
+        Effect.forever,
+        Effect.forkScoped,
+      )
 
       const frameOf = (rects: ReadonlyArray<Rect.Rect>): Frame => ({
         damage: rects,
@@ -343,6 +377,7 @@ export const layer = (options: {
             Stream.concat(Stream.make(frameOf([bounds])), Stream.fromSubscription(subscription)),
           ),
         ),
+        flush,
         snapshot: Effect.sync(() => ctx.getImageData(0, 0, width, height).data),
         png: surface.png,
         pointer,
@@ -355,7 +390,7 @@ export const layer = (options: {
     }),
   )
 
-/** Mounts a canvas component on the `CanvasHost` surface for the life of the current Scope. */
+/** Mounts a canvas component on the `CanvasHost` surface for the life of the current Scope, and paints it. */
 export const mount: <Name extends string, Props, Model, Msg, Events, R, V extends View.Elements>(
   component: Component.Members<Name, Props, Model, Msg, Events, R, V, any>,
   props: Component.PropsInput<Props, never, never>,
@@ -365,5 +400,7 @@ export const mount: <Name extends string, Props, Model, Msg, Events, R, V extend
   R | Renderer.HostOf<V> | Renderer.Renderer | CanvasHost | Scope.Scope
 > = Effect.fnUntraced(function* (component, props) {
   const host = yield* CanvasHost
-  return yield* Renderer.mount(component, props, host.root)
+  const root = yield* Renderer.mount(component, props, host.root)
+  yield* host.flush
+  return root
 })
