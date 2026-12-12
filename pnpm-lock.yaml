@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@chenglou/pretext':
+        specifier: ^1.0.0
+        version: 1.0.0
       yoga-layout:
         specifier: 3.2.1
         version: 3.2.1
@@ -205,6 +208,9 @@ importers:
         version: 5.1.0(@types/node@24.10.1)(vite@8.3.8(@types/node@24.10.1))
 
 packages:
+
+  '@chenglou/pretext@1.0.0':
+    resolution: {integrity: sha512-BxKiDMxWJhyzL8asvcgg3T9YnUU7OUFsKO8oRaR2SYAPX4Sh2wM9gqTBjrBaZ4fnl84cEQ8czC0Q1M83z3chsA==}
 
   '@effect/platform-node-shared@4.2.0':
     resolution: {integrity: sha512-jDUwIMXXv+K0cGVg/3P/rFeDNbmPZw1gMwLBXIl8YWo4tExNtE2BI6fSpiFG2ivF8vQ80ee9IZZ0D2YMoTXIEg==}
@@ -1084,6 +1090,8 @@ packages:
     resolution: {integrity: sha512-0LPOt3AxKqMdFBZA3HBAt/t/8vIKq7VaQYbuA8WxCgung+p9TVyKRYdpvCb80HcdTN2NkbIKbhNwKUfm3tQywQ==}
 
 snapshots:
+
+  '@chenglou/pretext@1.0.0': {}
 
   '@effect/platform-node-shared@4.2.0(effect@4.2.0)':
     dependencies:

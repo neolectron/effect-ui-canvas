@@ -2,8 +2,10 @@ import { Effect, Layer, Stream } from "effect"
 import { CanvasHost, type Frame, layer as canvasLayer, mount } from "../CanvasHost.ts"
 import { Graphics } from "../Graphics.ts"
 import * as NodeGraphics from "../NodeGraphics.ts"
+import * as Layout from "../Layout.ts"
 import * as Paint from "../Paint.ts"
-import type { Element } from "../Tree.ts"
+import * as Rect from "../Rect.ts"
+import { each, type Element } from "../Tree.ts"
 import { Message, Scene, type SceneNode } from "./Scene.ts"
 
 /** A canvas host on a `width` × `height` Skia surface, with `Graphics` for fresh surfaces. */
@@ -18,11 +20,44 @@ export const freshPaint = Effect.gen(function* () {
   const host = yield* CanvasHost
   const graphics = yield* Graphics
   const fresh = graphics.make(host.surface.width, host.surface.height)
+  // Lines broken again from scratch, so stale ones can't hide.
+  each(host.root, (element) => {
+    element.typeset.prepared = undefined
+    element.typeset.lines = undefined
+  })
   // Fresh rasters too, so a stale cached one can't hide.
   Paint.repaint(fresh.context, host.root, { x: 0, y: 0, width: fresh.width, height: fresh.height }, (element, box) =>
     Paint.rasterize(graphics.make, element, box),
   )
   return fresh.context.getImageData(0, 0, fresh.width, fresh.height).data
+})
+
+/**
+ * Lays the current tree out again from scratch, every text and image measured
+ * anew, and returns the elements whose box differs from the one the host
+ * keeps: what a stale measurement leaves behind.
+ */
+export const freshLayout = Effect.gen(function* () {
+  const host = yield* CanvasHost
+  each(host.root, (element) => {
+    element.typeset.prepared = undefined
+    element.typeset.lines = undefined
+    if (element.tag === "text" || element.tag === "image") element.yoga.markDirty()
+  })
+  Layout.calculate(host.root.yoga, host.surface.width, host.surface.height)
+  const stale: Array<string> = []
+  const walk = (element: Element, x: number, y: number) => {
+    for (const child of element.children) {
+      if (child._tag !== "Element") continue
+      const l = child.yoga.getComputedLayout()
+      const box = { x: x + l.left, y: y + l.top, width: l.width, height: l.height }
+      if (child.box === undefined || !Rect.equals(child.box, box))
+        stale.push(`${child.tag} at ${JSON.stringify(child.box)}, fresh ${JSON.stringify(box)}`)
+      walk(child, box.x, box.y)
+    }
+  }
+  walk(host.root, 0, 0)
+  return stale
 })
 
 /** The RGBA of one pixel of a full surface snapshot. */

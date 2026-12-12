@@ -70,15 +70,26 @@ export const BoxPaint = Schema.Struct({
 })
 export type BoxPaint = typeof BoxPaint.Type
 
-/** Single-line text. It never wraps; it ends in `…` when `ellipsis` is set and it doesn't fit. */
+/**
+ * Text. It wraps to its width, between words, or inside a word too long for a
+ * line; without a width it is as wide as its widest line.
+ */
 export const TextPaint = Schema.Struct({
   color: Schema.optional(Color),
   fontSize: Schema.optional(Schema.Number),
   fontWeight: Schema.optional(Schema.Union([Schema.Number, Schema.Literals(["normal", "bold"])])),
   fontFamily: Schema.optional(Schema.String),
+  /** The height of each line, in pixels: 1.25 × `fontSize` by default. */
   lineHeight: Schema.optional(Schema.Number),
   textAlign: Schema.optional(Schema.Literals(["left", "center", "right"])),
-  ellipsis: Schema.optional(Schema.Boolean),
+  /**
+   * As in CSS: `"normal"` collapses spaces and newlines and wraps; `"nowrap"`
+   * collapses them and never wraps; `"pre-wrap"` keeps spaces, tabs and
+   * newlines, and wraps.
+   */
+  whiteSpace: Schema.optional(Schema.Literals(["normal", "nowrap", "pre-wrap"])),
+  /** Shows at most this many lines; when text is cut, the last one shown ends in `…`. */
+  maxLines: Schema.optional(Schema.Int),
 })
 export type TextPaint = typeof TextPaint.Type
 

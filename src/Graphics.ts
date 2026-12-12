@@ -73,6 +73,9 @@ export class GraphicsError extends Schema.TaggedError<GraphicsError>()("Graphics
 /**
  * The 2D drawing backend: `NodeGraphics.layer` (`@napi-rs/canvas`) or
  * `BrowserGraphics.layer` (`OffscreenCanvas` or a page's `<canvas>`).
+ * Text lines are broken by Pretext, which measures with the global
+ * `OffscreenCanvas`: the browser's own, or Skia's, which `NodeGraphics.layer`
+ * installs. A backend for another runtime installs one too.
  */
 export class Graphics extends Context.Service<
   Graphics,

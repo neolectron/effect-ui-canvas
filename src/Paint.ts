@@ -2,18 +2,8 @@ import { Edge } from "yoga-layout"
 import type { Context2D, Surface } from "./Graphics.ts"
 import * as Rect from "./Rect.ts"
 import type { Bitmap, LinearGradient } from "./Style.ts"
-import { type Element, textOf } from "./Tree.ts"
-
-const defaultFont = { size: 14, family: "sans-serif" }
-
-export const fontOf = (style: Record<string, unknown>): string =>
-  `${style.fontWeight ?? "normal"} ${(style.fontSize as number | undefined) ?? defaultFont.size}px ${
-    (style.fontFamily as string | undefined) ?? defaultFont.family
-  }`
-
-export const lineHeightOf = (style: Record<string, unknown>): number =>
-  (style.lineHeight as number | undefined) ??
-  Math.ceil(((style.fontSize as number | undefined) ?? defaultFont.size) * 1.25)
+import * as TextLayout from "./TextLayout.ts"
+import type { Element } from "./Tree.ts"
 
 /** The box less its border and padding. */
 const contentOf = (element: Element, box: Rect.Rect): Rect.Rect => {
@@ -49,32 +39,22 @@ const gradient = (ctx: Context2D, g: LinearGradient, r: Rect.Rect) => {
   return out
 }
 
-/** The longest start of `text` that fits `width` with an ellipsis after it. */
-const ellipsize = (ctx: Context2D, text: string, width: number): string => {
-  if (ctx.measureText(text).width <= width) return text
-  let lo = 0
-  let hi = text.length
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2)
-    if (ctx.measureText(text.slice(0, mid) + "…").width <= width) lo = mid
-    else hi = mid - 1
-  }
-  return lo === 0 ? "" : text.slice(0, lo).trimEnd() + "…"
-}
-
+/** Paints the lines from the top of the content, each aligned within its width. */
 const paintText = (ctx: Context2D, element: Element, content: Rect.Rect) => {
   const style = element.style
-  const text = textOf(element)
-  if (text === "") return
-  ctx.font = fontOf(style)
+  const { lines } = TextLayout.lines(element, content.width, ctx)
+  if (lines.length === 0) return
+  const lineHeight = TextLayout.lineHeightOf(style)
+  ctx.font = TextLayout.fontOf(style)
   ctx.fillStyle = (style.color as string | undefined) ?? "black"
   ctx.textBaseline = "middle"
-  const shown = style.ellipsis === true ? ellipsize(ctx, text, content.width) : text
+  ctx.textAlign = "left"
   const align = (style.textAlign as string | undefined) ?? "left"
-  ctx.textAlign = align
-  const x =
-    align === "center" ? content.x + content.width / 2 : align === "right" ? content.x + content.width : content.x
-  ctx.fillText(shown, x, content.y + content.height / 2)
+  lines.forEach((line, i) => {
+    const room = content.width - line.width
+    const x = content.x + (align === "center" ? room / 2 : align === "right" ? room : 0)
+    ctx.fillText(line.text, x, content.y + i * lineHeight + lineHeight / 2)
+  })
 }
 
 const paintImage = (ctx: Context2D, element: Element, content: Rect.Rect) => {

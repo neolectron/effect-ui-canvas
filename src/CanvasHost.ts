@@ -14,8 +14,9 @@ import { Graphics, type GraphicsError, type Surface } from "./Graphics.ts"
 import * as Layout from "./Layout.ts"
 import * as Paint from "./Paint.ts"
 import * as Rect from "./Rect.ts"
+import * as TextLayout from "./TextLayout.ts"
 import type { Bitmap } from "./Style.ts"
-import { each, Element, type Node, Text, textOf } from "./Tree.ts"
+import { each, Element, type Node, Text } from "./Tree.ts"
 
 /** The pixels of one damaged rectangle, as they are after the commit, row by row in RGBA. */
 export const Patch = Schema.Struct({
@@ -31,7 +32,7 @@ export const Frame = Schema.Struct({
 })
 export type Frame = typeof Frame.Type
 
-const measureKeys = new Set(["fontSize", "fontWeight", "fontFamily", "lineHeight"])
+const measureKeys = new Set(["fontSize", "fontWeight", "fontFamily", "lineHeight", "whiteSpace", "maxLines"])
 
 export class CanvasHost extends Context.Service<
   CanvasHost,
@@ -110,15 +111,16 @@ export const layer = (options: {
         layoutDirty = true
       }
 
+      /**
+       * Breaks the text into lines at the width Yoga offers: all of it when it
+       * fixes the width, as wide as the widest line when it caps it, and
+       * unbroken when it leaves it open. The height is the lines'.
+       */
       const measureText = (element: Element) => (w: number, wMode: MeasureMode) => {
-        ctx.save()
-        ctx.font = Paint.fontOf(element.style)
-        const text = Math.ceil(ctx.measureText(textOf(element)).width)
-        ctx.restore()
-        return {
-          width: wMode === MeasureMode.Exactly ? w : wMode === MeasureMode.AtMost ? Math.min(text, w) : text,
-          height: Paint.lineHeightOf(element.style),
-        }
+        const open = wMode === MeasureMode.Undefined || Number.isNaN(w)
+        const { width: widest, height } = TextLayout.lines(element, open ? Infinity : w, ctx)
+        const width = Math.ceil(widest)
+        return { width: wMode === MeasureMode.Exactly ? w : open ? width : Math.min(width, w), height }
       }
 
       /** Its own size, kept in proportion to a size the layout fixes, and shrunk to fit a maximum. */

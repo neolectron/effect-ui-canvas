@@ -2,12 +2,24 @@
  * The Node backend: `@napi-rs/canvas` (Skia). It registers the bundled
  * DejaVu Sans as `sans-serif`, the default font, so text looks the same on
  * every machine, plus any fonts you pass.
+ *
+ * Text is broken into lines by Pretext, which measures with a global
+ * `OffscreenCanvas`. Node has none, so the layer installs one whose 2D
+ * context is Skia's: lines are measured with the very fonts they're painted in.
  */
 import { createCanvas, GlobalFonts, loadImage, Path2D } from "@napi-rs/canvas"
 import { Effect, Layer } from "effect"
 import { fileURLToPath } from "node:url"
 import { type Context2D, Graphics, GraphicsError, type Path } from "./Graphics.ts"
 import type { Bitmap } from "./Style.ts"
+
+/** `new OffscreenCanvas(w, h)` for Pretext: a Skia canvas, whose context measures text. */
+class SkiaOffscreenCanvas {
+  constructor(width: number, height: number) {
+    // oxlint-disable-next-line no-constructor-return -- Pretext only calls `getContext("2d")` on it, which Skia's canvas has.
+    return createCanvas(width, height)
+  }
+}
 
 const bundled = (file: string) => fileURLToPath(new URL(`../fonts/${file}`, import.meta.url))
 
@@ -24,6 +36,7 @@ export const layer = (options?: {
       GlobalFonts.registerFromPath(bundled("DejaVuSans-Bold.ttf"), family)
     }
     for (const font of options?.fonts ?? []) GlobalFonts.registerFromPath(font.path, font.family)
+    globalThis.OffscreenCanvas ??= SkiaOffscreenCanvas as unknown as typeof OffscreenCanvas
     return Graphics.of({
       make: (width, height) => {
         const canvas = createCanvas(width, height)

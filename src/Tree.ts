@@ -4,6 +4,7 @@ import type { Path, Surface } from "./Graphics.ts"
 import type { YogaNode } from "./Layout.ts"
 import type { Rect } from "./Rect.ts"
 import type { Bitmap } from "./Style.ts"
+import type { Cache as TextCache } from "./TextLayout.ts"
 
 /** An element of the retained tree: its style, its Yoga node and where it was last laid out. */
 export class Element {
@@ -21,6 +22,8 @@ export class Element {
   path: Path | undefined = undefined
   /** Its own paint, for an element with anti-aliased geometry, until its paint or size changes. */
   raster: Surface | undefined = undefined
+  /** A `text` element's prepared text and lines, kept until its text, font or width changes. */
+  readonly typeset: TextCache = {}
   events:
     | {
         readonly handlers: Readonly<Record<string, View.Handler<unknown, any>>>

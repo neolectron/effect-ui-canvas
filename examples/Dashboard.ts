@@ -160,7 +160,7 @@ export const Dashboard = Canvas.component({ name: "Dashboard", model: Model, mes
             .key(p.name)
             .style({ flexDirection: "row", height: 20, alignItems: "center", gap: 10 })
             .children(
-              h.text.style({ color: palette.text, fontSize: 14, flexGrow: 1, ellipsis: true }).children(p.name),
+              h.text.style({ color: palette.text, fontSize: 14, flexGrow: 1, maxLines: 1 }).children(p.name),
               h.box.style({
                 width: Math.max(2, p.cpu * 2),
                 height: 8,

@@ -1,0 +1,120 @@
+/**
+ * Multi-line text, broken into lines by [Pretext](https://github.com/chenglou/pretext).
+ *
+ * Pretext splits the text at its break opportunities and measures each piece
+ * once (`prepare`); breaking it at a width is arithmetic over those widths
+ * (`layout`). So an element keeps its prepared text until its text, font or
+ * white-space changes, and its lines until its width changes too.
+ */
+import { layoutWithLines, prepareWithSegments, type PreparedTextWithSegments } from "@chenglou/pretext"
+import { Schema } from "effect"
+import type { Context2D } from "./Graphics.ts"
+import type { Element } from "./Tree.ts"
+import { textOf } from "./Tree.ts"
+
+const defaultFont = { size: 14, family: "sans-serif" }
+
+/** The canvas font of a text style. */
+export const fontOf = (style: Record<string, unknown>): string =>
+  `${style.fontWeight ?? "normal"} ${(style.fontSize as number | undefined) ?? defaultFont.size}px ${
+    (style.fontFamily as string | undefined) ?? defaultFont.family
+  }`
+
+/** The height of one line: `lineHeight`, or 1.25 × the font size. */
+export const lineHeightOf = (style: Record<string, unknown>): number =>
+  (style.lineHeight as number | undefined) ??
+  Math.ceil(((style.fontSize as number | undefined) ?? defaultFont.size) * 1.25)
+
+/** One line as it is painted: its text, and its width without the spaces that hang past its end. */
+export const Line = Schema.Struct({ text: Schema.String, width: Schema.Number })
+export type Line = typeof Line.Type
+
+/** The lines of a text element at one width: `width` is the widest line's, `height` the lines' together. */
+export const Lines = Schema.Struct({
+  lines: Schema.Array(Line),
+  width: Schema.Number,
+  height: Schema.Number,
+})
+export type Lines = typeof Lines.Type
+
+/** What an element keeps between commits: the prepared text, and the lines at the last width. */
+export interface Cache {
+  prepared?: { readonly key: string; readonly value: PreparedTextWithSegments } | undefined
+  lines?: { readonly key: string; readonly value: Lines } | undefined
+}
+
+const whiteSpaceOf = (style: Record<string, unknown>) =>
+  (style.whiteSpace as "normal" | "nowrap" | "pre-wrap" | undefined) ?? "normal"
+
+/** The text prepared for its font and white-space; prepared again only when one of them changes. */
+export const prepared = (element: Element): PreparedTextWithSegments => {
+  const text = textOf(element)
+  const font = fontOf(element.style)
+  const whiteSpace = whiteSpaceOf(element.style) === "pre-wrap" ? "pre-wrap" : "normal"
+  const key = `${font}\u0000${whiteSpace}\u0000${text}`
+  const cache = element.typeset
+  if (cache.prepared?.key !== key) {
+    cache.prepared = { key, value: prepareWithSegments(text, font, { whiteSpace }) }
+    cache.lines = undefined
+  }
+  return cache.prepared.value
+}
+
+const segmenter = new Intl.Segmenter()
+
+/**
+ * The longest start of `text` that, followed by `…`, fits `width`. Cut at
+ * graphemes, so an emoji or an accented letter is never split.
+ */
+const ellipsize = (ctx: Context2D, text: string, width: number): Line => {
+  const graphemes = Array.from(segmenter.segment(text.trimEnd()), (s) => s.segment)
+  const measure = (n: number) => ctx.measureText(graphemes.slice(0, n).join("").trimEnd() + "…").width
+  let lo = 0
+  let hi = graphemes.length
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (measure(mid) <= width) lo = mid
+    else hi = mid - 1
+  }
+  const shown = graphemes.slice(0, lo).join("").trimEnd() + "…"
+  return { text: shown, width: ctx.measureText(shown).width }
+}
+
+/**
+ * The element's lines when its content is `maxWidth` wide (`Infinity` for
+ * its natural width). `whiteSpace: "nowrap"` never breaks a line; with
+ * `maxLines`, the lines past it are dropped and the last one shown ends in
+ * `…`, as does a line wider than `maxWidth`. `ctx` measures the ellipsis.
+ */
+export const lines = (element: Element, maxWidth: number, ctx: Context2D): Lines => {
+  const text = prepared(element)
+  const style = element.style
+  const maxLines = style.maxLines as number | undefined
+  const lineHeight = lineHeightOf(style)
+  const width = whiteSpaceOf(style) === "nowrap" ? Infinity : maxWidth
+  const key = `${maxWidth}\u0000${maxLines}\u0000${lineHeight}`
+  const cache = element.typeset
+  if (cache.lines?.key === key) return cache.lines.value
+  const all: Array<Line> = layoutWithLines(text, width, lineHeight).lines.map((line) => ({
+    text: line.text,
+    width: line.width,
+  }))
+  let shown = all
+  if (maxLines !== undefined && maxLines >= 0) {
+    shown = all.slice(0, maxLines)
+    const last = shown.length - 1
+    if (last >= 0 && (all.length > shown.length || shown[last]!.width > maxWidth)) {
+      ctx.save()
+      ctx.font = fontOf(style)
+      shown[last] = ellipsize(ctx, shown[last]!.text, maxWidth)
+      ctx.restore()
+    }
+  }
+  const value: Lines = {
+    lines: shown,
+    width: shown.reduce((widest, line) => Math.max(widest, line.width), 0),
+    height: shown.length * lineHeight,
+  }
+  cache.lines = { key, value }
+  return value
+}

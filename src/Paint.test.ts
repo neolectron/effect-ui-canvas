@@ -132,8 +132,8 @@ describe("paint", () => {
       assert.isTrue(center[0]! > 30 && center[0]! < 60)
 
       const long = "a label far too long for its box"
-      const cut = inkColumns(yield* paint(text("t", { width: 60, fontSize: 12, ellipsis: true }, long)))
-      const clipped = inkColumns(yield* paint(text("t", { width: 60, fontSize: 12 }, long)))
+      const cut = inkColumns(yield* paint(text("t", { width: 60, fontSize: 12, maxLines: 1 }, long)))
+      const clipped = inkColumns(yield* paint(text("t", { width: 60, fontSize: 12, whiteSpace: "nowrap" }, long)))
       assert.isAtMost(cut.at(-1)!, 59)
       assert.notDeepEqual(cut, clipped, "the ellipsis replaces the cut-off end")
     }),

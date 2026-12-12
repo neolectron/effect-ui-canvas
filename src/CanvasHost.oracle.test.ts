@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { Frame } from "./CanvasHost.ts"
 import { Graphics } from "./Graphics.ts"
-import { freshPaint, layer, mountScene } from "./testing/Harness.ts"
+import { freshLayout, freshPaint, layer, mountScene } from "./testing/Harness.ts"
 import type { SceneNode } from "./testing/Scene.ts"
 
 const W = 160
@@ -18,7 +18,18 @@ const prng = (seed: number) => () => {
 
 const colors = ["#ef4444", "#22c55e", "#3b82f6", "#eab308", "rgba(0, 0, 0, 0.4)", "#ffffff", "#0f172a"]
 const paths = ["M2 2 L22 2 L12 20 Z", "M12 2 A10 10 0 1 0 12.01 2", "M2 12 L22 12 M12 2 L12 22"]
-const words = ["CPU", "42%", "a much longer label that overflows", "∑ 12.5 GB", "ok", ""]
+const words = [
+  "CPU",
+  "42%",
+  "a much longer label that overflows",
+  "∑ 12.5 GB",
+  "ok",
+  "",
+  "a paragraph long enough to wrap over several lines in any of these narrow boxes, and then some more",
+  "line one\n  indented line two\n\nline four",
+  "春天到了万物复苏 🚀🎉 emoji and CJK",
+  "Supercalifragilisticexpialidocious",
+]
 
 const generator = (random: () => number, bitmap: unknown) => {
   const int = (min: number, max: number) => min + Math.floor(random() * (max - min + 1))
@@ -68,7 +79,9 @@ const generator = (random: () => number, bitmap: unknown) => {
         () => ["color", pick(colors)],
         () => ["fontWeight", pick(["normal", "bold", undefined])],
         () => ["textAlign", pick(["left", "center", "right", undefined])],
-        () => ["ellipsis", pick([true, false, undefined])],
+        () => ["maxLines", pick([1, 2, undefined])],
+        () => ["whiteSpace", pick(["normal", "nowrap", "pre-wrap", undefined])],
+        () => ["lineHeight", pick([undefined, int(10, 24)])],
       ],
       image: [() => ["fit", pick(["contain", "cover", "fill", undefined])]],
       path: [
@@ -190,6 +203,8 @@ it.live(
             const scene = yield* mountScene(tree)
             const device = new Uint8ClampedArray(W * H * 4)
             const check = Effect.fnUntraced(function* (step: number) {
+              const stale = yield* freshLayout
+              assert.deepStrictEqual(stale, [], `seed ${seed} step ${step}: stale layout`)
               const snapshot = yield* scene.host.snapshot
               const fresh = yield* freshPaint
               const off = diff(snapshot, fresh)
