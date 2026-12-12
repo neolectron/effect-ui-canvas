@@ -234,4 +234,23 @@ describe("paint", () => {
       void (yield* CanvasHost)
     }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
   )
+
+  it.live(
+    "a border of a fractional width blends the same under a repaint whose edge falls on its half-covered pixels",
+    () =>
+      Effect.gen(function* () {
+        const graphics = yield* Graphics
+        const { host } = yield* mountScene(
+          box(
+            "root",
+            { width: 100, height: 60 },
+            box("b", { margin: 1, width: 79, height: 50, borderWidth: 1.5, borderColor: "#3b82f6" }),
+          ),
+        )
+        // The right border runs from 78.5 to 80: pixel column 78 is half covered.
+        const raster: Paint.Raster = (e, b) => Paint.rasterize(graphics.make, e, b)
+        Paint.repaint(host.surface.context, host.root, { x: 78, y: 0, width: 18, height: 26 }, raster)
+        assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
+      }).pipe(Effect.scoped, Effect.provide(layer(100, 60))),
+  )
 })

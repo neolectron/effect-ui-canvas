@@ -114,12 +114,14 @@ Two rules keep it exact:
   only change inside the old or new box of an element that changed: those boxes are the damage.
 - **Nothing an element paints depends on where the damage cuts it.** Repaint rectangles are whole pixels
   (snapped outward, as Leafer's `ceilPartPixel`). But Skia blends curved edges and the seams of a scaled image
-  differently when a clip cuts near them, even a whole-pixel clip. So paths, rounded corners and images are drawn
-  once into a bitmap of their own and blitted, which comes out the same under any clip; the bitmap is kept until
-  the element's paint or size changes. Straight, axis-aligned edges (a square border, even 1.5 px wide) are
-  clip-stable and drawn directly. Each kind was taken out of the cache and the oracle run over 200 seeds: paths
-  fail at seed 1, rounded corners at seed 61, images at seed 40 (they weren't cached before: a real bug); square
-  borders stay exact over 400 seeds, so they are no longer cached.
+  differently when a clip cuts near them, even a whole-pixel clip. So paths, rounded corners, images and borders
+  of a fractional width are drawn once into a bitmap of their own and blitted, which comes out the same under any
+  clip; the bitmap is kept until the element's paint or size changes. Square borders of whole pixels cover whole
+  pixels, are clip-stable and drawn directly. Each kind was taken out of the cache and the oracle run: paths fail
+  at seed 1, rounded corners at seed 61, images at seed 40 (they weren't cached before: a real bug). A 1.5 px
+  border was once thought stable (400 seeds passed), until new sequences put a repaint's edge on the pixel its
+  edge half covers: Skia blended it one alpha level apart (seed 24). It is cached now, and a unit test pins that
+  case.
 
 The proof is a test, not this paragraph: [CanvasHost.oracle.test.ts](src/CanvasHost.oracle.test.ts) runs 64
 seeded random trees through 40 random steps each: style changes (layers, scroll containers, states, fractional

@@ -153,12 +153,19 @@ const clipTo = (ctx: Context2D, r: Rect.Rect) => {
  * blitted. Skia blends curved edges (paths, rounded corners) and the seams of
  * a scaled image differently when a clip cuts near them, even a clip on whole
  * pixels; a whole-pixel blit of a bitmap comes out the same under any clip.
- * Straight, axis-aligned edges, such as a square border even of a fractional
- * width, blend the same under any clip and are drawn directly. The oracle
- * test fails when any of the three kinds kept here is drawn directly.
+ * A border of a fractional width half covers a row of pixels, which Skia
+ * blends differently too when a clip edge falls on that pixel (by one level
+ * of alpha). Square borders of whole pixels cover whole pixels and are drawn
+ * directly. The oracle test fails when any of the kinds kept here is drawn
+ * directly.
  */
-const rastered = (element: Element): boolean =>
-  element.tag === "path" || element.tag === "image" || ((element.style.borderRadius as number | undefined) ?? 0) > 0
+const rastered = (element: Element): boolean => {
+  if (element.tag === "path" || element.tag === "image") return true
+  const style = element.style
+  if (((style.borderRadius as number | undefined) ?? 0) > 0) return true
+  const border = (style.borderWidth as number | undefined) ?? 0
+  return style.borderColor !== undefined && !Number.isInteger(border)
+}
 
 /** The element's own paint at the size of `box`, in a surface of its own. */
 export const rasterize = (
