@@ -10,7 +10,8 @@ changed, not the whole screen.
 ![The dashboard example in Chrome, with each frame's damage rectangles flashing in red](docs/screenshot.png)
 
 _The [browser example](examples/browser), in Chrome: a live dashboard with a wrapped paragraph, a scrolled
-list (its damage stays in the viewport), a button under the pointer and a spinner on a layer of its own. Red boxes
+list (its damage stays in the viewport), a button under the pointer (radial gradient, shadow, dashed outline on
+hover), uppercase labels, an italic paragraph and a spinner on a layer of its own. Red boxes
 flash where each frame repainted; the counter shows about 4% of the pixels a full repaint would touch._
 
 ## Example
@@ -62,19 +63,23 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
 - **Style** with `.style({...})`, typed per element (Schemas in [Style.ts](src/Style.ts)):
   - layout (Yoga): `width`, `height`, `min/max*`, `flexDirection`, `flexGrow/Shrink/Basis`, `flexWrap`,
     `alignItems`, `alignSelf`, `justifyContent`, `position: "absolute"` with `top/right/bottom/left`,
-    `overflow: "hidden" | "scroll"`, `borderWidth`. Numbers are pixels; `"50%"` and `"auto"` work.
+    `overflow: "hidden" | "scroll"`, `borderWidth`, `alignContent`, `aspectRatio`, `display: "flex" | "none"`,
+    `boxSizing`, `direction: "ltr" | "rtl"`. Numbers are pixels; `"50%"` and `"auto"` work.
   - spacing, with CSS's names and precedence (below): `padding` and `margin` (one value, `[vertical, horizontal]`
     or `[top, right, bottom, left]`), their sides `paddingTop/Right/Bottom/Left`, `marginTop/Right/Bottom/Left`,
     their logical pairs `paddingInline`/`paddingBlock`, `marginInline`/`marginBlock`; `gap`, `rowGap`,
     `columnGap`. A margin side or pair also takes `"auto"`.
-  - paint: `background` (a colour or `{ angle, stops }` linear gradient), `borderRadius`, `borderColor`,
-    `opacity` (applies to the subtree), `layer: true` (a canvas of its own, below), `zIndex` (order among
-    siblings, below).
+  - paint: `background` (a colour, a `{ angle, stops }` linear gradient, or a `{ type: "radial" | "conic", ... }`
+    one), `borderRadius` (1 to 4 values) and `borderTopLeftRadius`…, `borderColor`, `borderStyle`, `boxShadow`,
+    `outlineWidth/Color/Style/Offset`, `visibility`, `opacity` (applies to the subtree), `layer: true` (a canvas
+    of its own, below), `zIndex` (order among siblings, below). See [Paint effects](#paint-effects).
   - states: `hover: {...}` and `active: {...}` take paint (`background`, `borderColor`, `borderRadius`,
-    `opacity`, `color`, `fill`, `stroke`) shown while the pointer is over the element or presses it.
-  - text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `lineHeight` (`1.5` × `fontSize`, `"20px"` or
+    `opacity`, `color`, `fill`, `stroke`, `boxShadow`, `outlineColor`) shown while the pointer is over the element or presses it.
+  - text: `color`, `fontSize`, `fontWeight`, `fontStyle`, `fontFamily`, `textTransform`, `textDecoration`
+    (+ `textDecorationColor`), `textShadow`, `lineHeight` (`1.5` × `fontSize`, `"20px"` or
     `"normal"`), `letterSpacing` (pixels, or `"0.05em"`), `textAlign`, `whiteSpace: "normal" | "nowrap" | "pre-wrap"`, `maxLines`.
-  - image: `src` (encoded bytes, decoded once, or a decoded image) and `fit: "contain" | "cover" | "fill"`.
+  - image: `src` (encoded bytes, decoded once, or a decoded image), `fit: "contain" | "cover" | "fill"` and
+    `objectPosition` (`[x, y]` in pixels or percentages of the room left over).
   - path: SVG `d`, `viewBox`, `fill`, `stroke`, `strokeWidth`, `lineCap`, `lineJoin`.
 - **Frames**: `host.frames` is a `Stream<Frame>`; `Frame = { damage: Rect[], patches: { rect, rgba }[] }`.
   The first frame is the whole surface, so a late subscriber can draw everything once. Commits are coalesced
@@ -116,6 +121,26 @@ multiple can give a fractional line (14 × 1.5 = 21, but 13 × 1.5 = 19.5), whic
 a child never paints below its parent or above its parent's siblings, whatever its `zIndex`. Layers are
 composited in the same order.
 
+### Paint effects
+
+| Property                                                        | Means                                                                                           |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `borderRadius: 8` / `[8, 0]` / `[8, 0, 4]` / 4                  | CSS order: all; TL+BR, TR+BL; TL, TR+BL, BR; TL, TR, BR, BL. `borderTopLeftRadius`… win over it |
+| `borderStyle: "solid" \| "dashed" \| "dotted"`                  | dashes 3 × the width with equal gaps; dots round, 2 × the width apart                           |
+| `boxShadow: [{ offsetX, offsetY, blur, spread, color, inset }]` | as CSS; the first is on top; outer ones never under the box, inset ones in the padding box      |
+| `outlineWidth`, `outlineColor`, `outlineStyle`, `outlineOffset` | outside the border box (inside with a negative offset), rounded corners grow with it            |
+| `visibility: "hidden"`                                          | keeps its room, paints and hits nothing; inherited, a child can set `"visible"` again           |
+| `display: "none"`                                               | no layout, no paint, no hits, for it and everything inside; damages where it was                |
+| `{ type: "radial", shape, size, at, stops }`                    | CSS `radial-gradient`: ellipse or circle, `closest-side`… or a radius in pixels                 |
+| `{ type: "conic", from, at, stops }`                            | CSS `conic-gradient`: clockwise from `from` degrees, 0 = up                                     |
+| `textDecoration: "underline" \| "line-through"`                 | per wrapped line, as wide as the line, from the font's metrics                                  |
+| `textShadow: [{ offsetX, offsetY, blur, color }]`               | under the glyphs and their decoration                                                           |
+| `textTransform`, `fontStyle: "italic"`                          | applied before the text is measured and broken into lines                                       |
+
+Dashes and dots differ from Chrome at the corners: the canvas runs one dash pattern once around the whole box from
+its top-left corner, so a corner may fall in a gap, where Chrome lays each side out on its own and puts a dash or
+dot on every corner.
+
 ## How damage tracking works
 
 effect/ui already tells a host exactly what changed: it diffs each view and calls the host only for real
@@ -130,8 +155,8 @@ changes. The host just has to remember what each call invalidates.
                        commit()  ▼   wakes the painter; the commits of this tick ride along,
                                      and it paints no sooner than 1000 / maxFps ms after the last frame
    1. layout, if marked: Yoga computes boxes; then every box is placed, less the scroll of its containers
-   2. every element whose box moved adds its old ∪ new box; paint marks add the element's box; removed
-      elements add where they were. Each rectangle is cut by the element's clipping ancestors and goes to
+   2. every element whose box moved adds its old and new paint bounds; paint marks add its old and new paint
+      bounds; removed and `display: "none"` elements add where they painted. Each rectangle is cut by the element's clipping ancestors and goes to
       the canvas the element paints on: the base, or its layer
    3. merge into ≤ 4 rectangles (join the pair that wastes fewest pixels; whole surface if ≥ 75%)
    4. each canvas repaints its own rectangles, grown to whole pixels: clip, clear, paint the elements that
@@ -142,8 +167,12 @@ changes. The host just has to remember what each call invalidates.
 
 Two rules keep it exact:
 
-- **Every element paints only inside its own box** (it is clipped to it, borders are drawn inset). So a pixel can
-  only change inside the old or new box of an element that changed: those boxes are the damage.
+- **Every element paints only inside its paint bounds**: its box, grown by its outer shadows (spread, offset and
+  twice the blur), its outline (offset and width) and, for text, its decorations and shadows
+  (`Paint.paintBounds`). It is clipped to them. So a pixel can only change inside the old or new paint bounds of
+  an element that changed: those are the damage. Skia's blur reaches 1.5 × the blur radius at most (measured from
+  1 to 16 px); twice is kept, and a test checks the blur never leaves the bounds. A restyle that grows an
+  element's bounds grows its ancestors' too, so a later repaint that only touches the shadow still finds it.
 - **Nothing an element paints depends on where the damage cuts it.** Repaint rectangles are whole pixels
   (snapped outward, as Leafer's `ceilPartPixel`). But Skia blends curved edges and the seams of a scaled image
   differently when a clip cuts near them, even a whole-pixel clip. So paths, rounded corners, images and borders
@@ -153,18 +182,26 @@ Two rules keep it exact:
   at seed 1, rounded corners at seed 61, images at seed 40 (they weren't cached before: a real bug). A 1.5 px
   border was once thought stable (400 seeds passed), until new sequences put a repaint's edge on the pixel its
   edge half covers: Skia blended it one alpha level apart (seed 24). It is cached now, and a unit test pins that
-  case.
+  case. The bitmap is the size of the paint bounds, so it holds shadows and outlines too. Dashed and dotted lines,
+  and outlines of a fractional width or offset, are cached as well: a clip sweep (every 1–3 px strip across every
+  row and column, in [Effects.test.ts](src/Effects.test.ts)) found round dots and 3 px dashes blending
+  differently under a clip. Shadows come out the same under any clip (Skia blurs the whole shape, then clips; the
+  sweep passes with them drawn directly), but they are cached anyway, as blurring each repaint is costly.
 
 The proof is a test, not this paragraph: [CanvasHost.oracle.test.ts](src/CanvasHost.oracle.test.ts) runs 64
 seeded random trees through 40 random steps each: style changes (layers, scroll containers, states, fractional
 borders, padding and margin sides and pairs, auto margins, row and column gaps, `zIndex`, line heights as
-multiples and pixels, letter spacing included), long, multi-line, CJK and emoji text, inserts, removals,
+multiples and pixels, letter spacing, per-corner radii, dashed and dotted borders, outer and inset shadows,
+outlines, radial and conic gradients, `visibility`, `display: "none"`, `aspectRatio`, `alignContent`,
+`boxSizing`, `direction`, italics, case, decorations, text shadows and `objectPosition` included; each of the
+newer ones is on screen in at least 5% of the steps), long, multi-line, CJK and emoji text, inserts, removals,
 reorders, moves, and, for a quarter of the steps, wheel and pointer input at random elements. After every step:
 
 - every element's Yoga style must equal a fresh node's given the element's whole style at once, so a
   property removed without bringing back the one it overrode shows;
-- the layout must equal a fresh one, with every text measured anew (trees with a percentage height of an
-  auto-height parent are skipped: Yoga lays those out differently depending on history);
+- the layout must equal a fresh one, with every text measured anew, and every element's kept paint bounds must
+  equal fresh ones (trees with a percentage height of an auto-height parent, or an `aspectRatio` that makes a
+  fractional size, are skipped: Yoga rounds those differently depending on history; seed 329 found the latter);
 - the incrementally painted surface must equal a fresh paint **pixel for pixel**: every canvas painted from
   scratch, with lines broken anew and bitmaps drawn anew, then composited;
 - so must a device-side copy built only from the frames' patches.
@@ -174,7 +211,8 @@ frames). `SEEDS=400 pnpm vitest run src/CanvasHost.oracle.test.ts` runs longer; 
 on purpose makes it fail: a stale lines cache, a missing re-measure, an image or path drawn without its bitmap, a
 commit that forgets earlier damage, a throttle that drops commits, damage sent to the wrong canvas, a new layer
 not erased from the base, a subtree whose damage is cut by its own new clip, state changes without damage, a
-wheel that doesn't move the boxes. (Each of these was tried; the unit tests catch the rest: no snapping, no
+wheel that doesn't move the boxes, a restyle or a move that damages only the new paint bounds, a shadow or text
+shadow left out of the paint bounds, `display: "none"` that keeps the boxes. (Each of these was tried; the unit tests catch the rest: no snapping, no
 re-clamping, damage not clipped to the viewport, hit-testing out of layer order.)
 
 ## Text
@@ -215,10 +253,10 @@ then, on the same tree, we time a damaged repaint against a full one (median of 
 
 | Surface  | Update             | Damage | Pixels | Paint: damaged | Paint: full | Speed-up | + read-back: damaged | + read-back: full | Speed-up | Whole update | Cached bitmaps |
 | -------- | ------------------ | ------ | -----: | -------------: | ----------: | -------: | -------------------: | ----------------: | -------: | -----------: | -------------: |
-| 800×100  | one number changes | 75×25  |   2.3% |       0.046 ms |    0.395 ms |       9× |             0.090 ms |          0.530 ms |       6× |     0.474 ms |    24 (261 KB) |
-| 800×100  | progress bar ticks | 53×6   |   0.4% |       0.045 ms |    0.411 ms |       9× |             0.083 ms |          0.566 ms |       7× |     0.397 ms |    24 (261 KB) |
-| 1200×800 | one number changes | 175×25 |   0.5% |       0.048 ms |    2.405 ms |      50× |             0.228 ms |          4.104 ms |      18× |     1.099 ms |   144 (3.5 MB) |
-| 1200×800 | progress bar ticks | 122×6  |   0.1% |       0.042 ms |    2.355 ms |      56× |             0.212 ms |          4.198 ms |      20× |     0.976 ms |   144 (3.5 MB) |
+| 800×100  | one number changes | 75×25  |   2.3% |       0.059 ms |    0.511 ms |       9× |             0.105 ms |          0.615 ms |       6× |     0.497 ms |    24 (261 KB) |
+| 800×100  | progress bar ticks | 53×6   |   0.4% |       0.054 ms |    0.546 ms |      10× |             0.096 ms |          0.661 ms |       7× |     0.405 ms |    24 (261 KB) |
+| 1200×800 | one number changes | 175×25 |   0.5% |       0.055 ms |    2.683 ms |      49× |             0.243 ms |          6.896 ms |      28× |     1.104 ms |   144 (3.5 MB) |
+| 1200×800 | progress bar ticks | 122×6  |   0.1% |       0.048 ms |    2.518 ms |      53× |             0.233 ms |          6.377 ms |      27× |     1.118 ms |   144 (3.5 MB) |
 
 "Read-back" adds reading the pixels out (`getImageData`), which a device needs. On Skia, the first read after a
 draw costs about 0.15 ms at 1200×800 whatever the size of the rectangle, which is why that column gains less. The
@@ -232,6 +270,12 @@ slower (lines are now looked up per text element, and painting goes through the 
 for square borders, measured on the same grid with square bordered cards instead of rounded ones: 48 bitmaps
 (3.2 MB) before, none after on 1200×800, and 8 (239 KB) before, none after on 800×100; a full repaint draws the
 borders directly and costs 2.8 → 3.0 ms, a damaged one is unchanged.
+
+Shadows, outlines, per-corner radii, gradients and text effects, measured against the commit before them in
+the same session (the bench draws none of them, so this is what they cost everything else): damaged repaints
+0.043–0.054 → 0.048–0.059 ms, full repaints 0.42–0.48 → 0.51–0.55 ms on 800×100 and 2.35–2.66 → 2.52–2.68 ms on
+1200×800, the whole update unchanged within noise. The cost is each element's paint bounds and its radii, looked
+up on every paint; the paint bounds are kept with the box, and elements without effects take a fast path.
 
 In the browser example (Chrome, 800×480, ticking 4 times a second, the spinner 10 times), the frames repaint about
 4% of the pixels full repaints would; a spinner frame is 24 × 24 pixels, 0.1%.
@@ -249,6 +293,12 @@ In the browser example (Chrome, 800×480, ticking 4 times a second, the spinner 
   draws it), no hyphenation beyond soft hyphens. Text is placed from the top of its box.
 - Yoga's defaults apply, not CSS's: `flexDirection` is `"column"` and `flexShrink` is `0`. A percentage height of a
   parent whose height depends on its children comes out as Yoga lays it out, which can depend on history.
+- `boxShadow` and `textShadow` take pixels only; a blur is Skia's (or the browser's) Gaussian, which matches
+  CSS closely but not to the pixel. `textShadow` has no spread, as in CSS.
+- `direction: "rtl"` mirrors flex layout only: text is still drawn left to right and aligned by `textAlign`.
+- `visibility` and `display` change layout or paint as they would in CSS but not in `hover`/`active` states.
+- Underline position and thickness come from the font's descent and size (`fontSize / 14`, at least a pixel,
+  on whole pixels), not from the font's own underline table, which canvas doesn't expose.
 - `opacity` multiplies the alpha of each element below it; overlapping children are not composited as a group.
 - Paths are clipped to their box: give a stroke room with the `viewBox` or padding.
 - No style inheritance: set `color` and `fontSize` on each `text`.

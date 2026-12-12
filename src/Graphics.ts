@@ -21,15 +21,24 @@ export interface Context2D {
   restore(): void
   beginPath(): void
   rect(x: number, y: number, width: number, height: number): void
-  roundRect(x: number, y: number, width: number, height: number, radii: number): void
-  clip(): void
+  /** `radii`: one for all corners, or top-left, top-right, bottom-right, bottom-left. */
+  roundRect(x: number, y: number, width: number, height: number, radii: number | Array<number>): void
+  clip(fillRule?: "nonzero" | "evenodd"): void
   clearRect(x: number, y: number, width: number, height: number): void
-  fill(path?: Path): void
+  fillRect(x: number, y: number, width: number, height: number): void
+  fill(pathOrRule?: Path | "nonzero" | "evenodd"): void
   stroke(path?: Path): void
   translate(x: number, y: number): void
   scale(x: number, y: number): void
   fillText(text: string, x: number, y: number): void
-  measureText(text: string): { readonly width: number }
+  measureText(text: string): {
+    readonly width: number
+    /** From the `textBaseline` line up to the alphabetic baseline (negative: below it). */
+    readonly alphabeticBaseline: number
+    readonly fontBoundingBoxDescent: number
+    readonly actualBoundingBoxAscent: number
+  }
+  setLineDash(segments: Array<number>): void
   drawImage(
     image: Bitmap,
     sx: number,
@@ -42,6 +51,9 @@ export interface Context2D {
     dh: number,
   ): void
   createLinearGradient(x0: number, y0: number, x1: number, y1: number): Gradient
+  createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): Gradient
+  /** `startAngle` in radians from the positive x axis, clockwise. */
+  createConicGradient(startAngle: number, x: number, y: number): Gradient
   getImageData(x: number, y: number, width: number, height: number): { readonly data: Uint8ClampedArray<ArrayBuffer> }
   fillStyle: unknown
   strokeStyle: unknown
@@ -49,6 +61,10 @@ export interface Context2D {
   lineCap: string
   lineJoin: string
   globalAlpha: number
+  shadowColor: string
+  shadowBlur: number
+  shadowOffsetX: number
+  shadowOffsetY: number
   font: string
   textAlign: string
   textBaseline: string

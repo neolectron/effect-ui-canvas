@@ -42,13 +42,47 @@ const generator = (random: () => number, bitmap: unknown) => {
   let next = 0
   const key = () => `n${next++}`
 
+  const stops = () => [
+    [0, pick(colors)],
+    [pick([0.4, 1]), pick(colors)],
+  ]
+  const position = () => pick([0, int(1, 30), "50%", `${int(0, 100)}%`])
+  const radius = () =>
+    pick([
+      0,
+      int(2, 14),
+      [int(0, 10), int(0, 10)],
+      [int(0, 8), int(0, 8), int(0, 8)],
+      [int(0, 12), 0, int(0, 12), int(2, 6)],
+    ])
+  const shadow = () => ({
+    offsetX: int(-6, 6),
+    offsetY: pick([int(-6, 6), 1.5]),
+    blur: pick([undefined, 0, int(1, 8), 2.5]),
+    spread: pick([undefined, int(-3, 4)]),
+    color: pick(colors),
+    inset: pick([undefined, undefined, true]),
+  })
+
   /** One style property, chosen at random: the name and a value, or `undefined` to remove it. */
   const property = (tag: SceneNode["tag"]): [string, unknown] => {
     const states: Array<() => [string, unknown]> = [
-      () => ["hover", pick([undefined, { background: pick(colors) }, { opacity: 0.5, borderColor: pick(colors) }])],
+      () => [
+        "hover",
+        pick([
+          undefined,
+          { background: pick(colors) },
+          { opacity: 0.5, borderColor: pick(colors) },
+          { outlineColor: pick(colors), boxShadow: [shadow()] },
+        ]),
+      ],
       () => [
         "active",
-        pick([undefined, { background: pick(colors), borderRadius: int(2, 8) }, { color: pick(colors) }]),
+        pick([
+          undefined,
+          { background: pick(colors), borderRadius: pick([int(2, 8), [int(0, 8), 4]]) },
+          { color: pick(colors) },
+        ]),
       ],
     ]
     const common: Array<() => [string, unknown]> = [
@@ -86,13 +120,56 @@ const generator = (random: () => number, bitmap: unknown) => {
               [1, pick(colors)],
             ],
           },
+          {
+            type: "radial",
+            shape: pick([undefined, "circle", "ellipse"]),
+            size: pick([undefined, "closest-side", "closest-corner", "farthest-side", int(2, 30)]),
+            at: pick([undefined, [position(), position()]]),
+            stops: stops(),
+          },
+          {
+            type: "conic",
+            from: pick([undefined, int(0, 359)]),
+            at: pick([undefined, [position(), position()]]),
+            stops: stops(),
+          },
         ]),
       ],
-      () => ["borderRadius", pick([0, int(2, 14), undefined])],
+      () => ["borderRadius", pick([radius(), undefined])],
+      () => [
+        pick(["borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius"]),
+        pick([0, int(1, 16), undefined]),
+      ],
+      () => ["borderStyle", pick(["solid", "dashed", "dotted", undefined])],
+      () => ["boxShadow", pick([undefined, [shadow()], [shadow(), shadow()]])],
+      () => [pick(["outlineWidth", "outlineWidth", "outlineOffset"]), pick([0, 1, 2, 1.5, -2, undefined])],
+      () => ["outlineColor", pick([undefined, pick(colors)])],
+      () => ["outlineStyle", pick(["solid", "dashed", "dotted", undefined])],
+      () => ["visibility", pick(["hidden", "visible", undefined, undefined])],
+      () => ["display", pick(["none", "flex", undefined, undefined, undefined])],
+      () => ["aspectRatio", pick([undefined, 1, 1.5, 0.5])],
+      () => ["flexWrap", pick(["wrap", "nowrap", undefined])],
+      () => [
+        "alignContent",
+        pick([
+          "flex-start",
+          "center",
+          "flex-end",
+          "stretch",
+          "space-between",
+          "space-around",
+          "space-evenly",
+          undefined,
+        ]),
+      ],
+      () => ["boxSizing", pick(["border-box", "content-box", undefined])],
+      () => ["direction", pick(["ltr", "rtl", undefined])],
       () => ["borderWidth", pick([0, int(1, 3), 1.5, undefined])],
       () => ["borderColor", pick([undefined, pick(colors)])],
       () => ["opacity", pick([undefined, 1, 0.5, 0.2, 0])],
       () => ["overflow", pick(["hidden", "visible", "scroll", "scroll", undefined])],
+      // Twice, so layers stay common among the many paint properties.
+      () => ["layer", pick([true, undefined, undefined])],
       () => ["layer", pick([true, undefined, undefined])],
       // Twice, so input often has a state to show among the many layout properties.
       ...states,
@@ -109,8 +186,27 @@ const generator = (random: () => number, bitmap: unknown) => {
         () => ["whiteSpace", pick(["normal", "nowrap", "pre-wrap", undefined])],
         () => ["lineHeight", pick([undefined, "normal", `${int(10, 24)}px`, pick([0.9, 1, 1.25, 1.5, 1.7])])],
         () => ["letterSpacing", pick([undefined, 0, 0.5, int(1, 4), -1, pick(["0.1em", "-0.05em", "0.25em"])])],
+        () => ["fontStyle", pick(["normal", "italic", undefined])],
+        () => ["textTransform", pick(["none", "uppercase", "lowercase", "capitalize", undefined])],
+        () => ["textDecoration", pick(["none", "underline", "line-through", undefined])],
+        () => ["textDecorationColor", pick([undefined, pick(colors)])],
+        () => [
+          "textShadow",
+          pick([
+            undefined,
+            [{ offsetX: int(-4, 4), offsetY: int(-4, 4), blur: pick([undefined, int(1, 6)]), color: pick(colors) }],
+            [
+              { offsetX: 1, offsetY: 1, color: pick(colors) },
+              { offsetX: -2, offsetY: 0.5, blur: 3, color: pick(colors) },
+            ],
+          ]),
+        ],
       ],
-      image: [() => ["fit", pick(["contain", "cover", "fill", undefined])]],
+      image: [
+        () => ["fit", pick(["contain", "cover", "fill", undefined])],
+        () => ["objectPosition", pick([undefined, [position(), position()]])],
+        () => ["objectPosition", pick([undefined, [position(), position()]])],
+      ],
       path: [
         () => ["d", pick(paths)],
         () => ["fill", pick([undefined, pick(colors)])],
@@ -216,8 +312,47 @@ const generator = (random: () => number, bitmap: unknown) => {
   return { node, mutate, input, random }
 }
 
-const hasPercentHeight = (node: SceneNode): boolean =>
-  String(node.style.height).endsWith("%") || node.children.some(hasPercentHeight)
+/** The newer paint and layout properties: each must show up in a fair share of the steps checked. */
+const covered = [
+  "boxShadow",
+  "textShadow",
+  "outlineWidth",
+  "textDecoration",
+  "borderStyle",
+  "visibility",
+  "display",
+  "aspectRatio",
+  "alignContent",
+  "direction",
+  "boxSizing",
+  "fontStyle",
+  "textTransform",
+  "objectPosition",
+  "borderTopLeftRadius",
+] as const
+
+/** The covered properties some element of the host shows, and whether a radial or conic background does. */
+const featuresOf = (root: Element): Set<string> => {
+  const out = new Set<string>()
+  each(root, (e) => {
+    if (e.box === undefined && e.style.display !== "none") return
+    for (const name of covered) if (e.style[name] !== undefined) out.add(name)
+    const background = e.style.background as { readonly type?: string } | undefined
+    if (typeof background === "object" && background.type !== undefined) out.add(background.type)
+  })
+  return out
+}
+
+/**
+ * Whether Yoga may lay the tree out differently depending on history: a
+ * percentage height of an auto-height parent, or an aspect ratio that makes a
+ * fractional size (31 × 1.5 = 46.5), which Yoga rounds by where it was laid
+ * out before (seed 329 found it).
+ */
+const historyDependent = (node: SceneNode): boolean =>
+  String(node.style.height).endsWith("%") ||
+  (node.style.aspectRatio !== undefined && node.style.aspectRatio !== 1) ||
+  node.children.some(historyDependent)
 
 const diff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
   let count = 0
@@ -272,7 +407,7 @@ const check = Effect.fnUntraced(function* (seed: number, step: number, tree: Sce
   // depending on what it laid out before; such trees aren't compared with a fresh layout.
   const styles = yield* staleYogaStyles
   assert.deepStrictEqual(styles, [], `seed ${seed} step ${step}: stale yoga style ${styles.join(" | ")}`)
-  if (!hasPercentHeight(tree)) {
+  if (!historyDependent(tree)) {
     const stale = yield* freshLayout
     assert.deepStrictEqual(stale, [], `seed ${seed} step ${step}: stale layout ${stale.join(" | ")}`)
   }
@@ -299,6 +434,7 @@ it.live(
       let layered = 0
       let inputs = 0
       let frames = 0
+      const seen = new Map<string, number>()
       for (let seed = 1; seed <= seeds; seed++) {
         let { tree, mutate, input, random } = sequence(seed, bitmap)
         yield* Effect.scoped(
@@ -324,6 +460,7 @@ it.live(
               }
               yield* check(seed, step, tree, device)
               if (Paint.layersOf(scene.host.root).length > 0) layered++
+              for (const feature of featuresOf(scene.host.root)) seen.set(feature, (seen.get(feature) ?? 0) + 1)
             }
           }),
         )
@@ -334,6 +471,9 @@ it.live(
       assert.isAbove(partial, frames * 0.5)
       assert.isAbove(layered, seeds * STEPS * 0.2)
       assert.isAbove(inputs, seeds * STEPS * 0.02)
+      // Every newer property is on screen in at least 5% of the steps.
+      for (const feature of [...covered, "radial", "conic"])
+        assert.isAbove(seen.get(feature) ?? 0, seeds * STEPS * 0.05, `${feature} is exercised`)
     }).pipe(Effect.provide(layer(W, H))),
   120_000,
 )

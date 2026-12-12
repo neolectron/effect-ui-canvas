@@ -24,7 +24,12 @@ export class Element {
   parent: Element | undefined = undefined
   /** The box Yoga gave it at the last commit, in surface pixels; `undefined` until laid out. */
   box: Rect | undefined = undefined
-  /** Its box and every descendant's, together: what it can paint. */
+  /**
+   * What its own paint covers at the last commit: its box, grown by its outer
+   * shadows, outline and text overflow (`Paint.paintBounds`). What it damages.
+   */
+  paintBounds: Rect | undefined = undefined
+  /** Its paint bounds and every descendant's, together: what it can paint. */
   bounds: Rect | undefined = undefined
   bitmap: Bitmap | undefined = undefined
   path: Path | undefined = undefined
@@ -61,6 +66,20 @@ export const textOf = (element: Element): string => {
   let out = ""
   for (const child of element.children) if (child._tag === "Text") out += child.text
   return out
+}
+
+/**
+ * Whether the element shows, given whether its parent does: `visibility` is
+ * inherited, as in CSS, so a child can set `"visible"` again.
+ */
+export const shows = (element: Element, parentShows: boolean): boolean =>
+  element.style.visibility === undefined ? parentShows : element.style.visibility !== "hidden"
+
+/** Whether the element's ancestors leave it visible: the visibility it inherits. */
+export const inheritedShows = (element: Element): boolean => {
+  for (let at = element.parent; at !== undefined; at = at.parent)
+    if (at.style.visibility !== undefined) return at.style.visibility !== "hidden"
+  return true
 }
 
 /** Whether the element clips what is inside it to its box: `overflow` `"hidden"` or `"scroll"`. */

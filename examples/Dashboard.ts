@@ -85,7 +85,9 @@ const card = (h: H, title: string, value: string, color: string) =>
       justifyContent: "space-between",
     })
     .children(
-      h.text.style({ color: palette.muted, fontSize: 13 }).children(title),
+      h.text
+        .style({ color: palette.muted, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em" })
+        .children(title),
       h.text.style({ color, fontSize: 30, fontWeight: "bold" }).children(value),
     )
 
@@ -167,15 +169,28 @@ export const Dashboard = Canvas.component({ name: "Dashboard", model: Model, mes
             flexBasis: 0,
             height: 84,
             padding: 12,
-            background: palette.accent,
+            background: {
+              type: "radial",
+              at: ["0%", "0%"],
+              stops: [
+                [0, "#7dd3fc"],
+                [1, palette.accent],
+              ],
+            },
             borderRadius: 12,
             justifyContent: "space-between",
-            hover: { background: "#7dd3fc" },
+            boxShadow: [{ offsetX: 0, offsetY: 6, blur: 14, spread: -2, color: "rgba(56, 189, 248, 0.45)" }],
+            outlineWidth: 2,
+            outlineOffset: 3,
+            outlineStyle: "dashed",
+            hover: { background: "#7dd3fc", outlineColor: "#7dd3fc" },
             active: { background: "#0ea5e9" },
           })
           .on("click", Message.Clicked())
           .children(
-            h.text.style({ color: palette.page, fontSize: 13 }).children("Click me"),
+            h.text
+              .style({ color: palette.page, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em" })
+              .children("Click me"),
             h.text.style({ color: palette.page, fontSize: 30, fontWeight: "bold" }).children(String(model.clicks)),
           ),
       ),
@@ -204,7 +219,9 @@ export const Dashboard = Canvas.component({ name: "Dashboard", model: Model, mes
                 }),
               ),
             ),
-            h.text.style({ color: palette.text, fontSize: 13, lineHeight: "19px", maxLines: 5 }).children(about),
+            h.text
+              .style({ color: palette.text, fontSize: 13, fontStyle: "italic", lineHeight: "19px", maxLines: 5 })
+              .children(about),
           ),
         ),
         h.box

@@ -1,6 +1,8 @@
 import Yoga, {
   Align,
+  BoxSizing,
   Direction,
+  Display,
   Edge,
   FlexDirection,
   Gutter,
@@ -40,6 +42,12 @@ const align = (value: unknown, fallback: Align): Align => {
       return Align.Stretch
     case "baseline":
       return Align.Baseline
+    case "space-between":
+      return Align.SpaceBetween
+    case "space-around":
+      return Align.SpaceAround
+    case "space-evenly":
+      return Align.SpaceEvenly
     default:
       return fallback
   }
@@ -185,6 +193,21 @@ export const apply = (node: YogaNode, name: string, style: Readonly<Record<strin
       return true
     case "justifyContent":
       node.setJustifyContent(justify(value))
+      return true
+    case "alignContent":
+      node.setAlignContent(align(value, Align.FlexStart))
+      return true
+    case "aspectRatio":
+      node.setAspectRatio(value as number | undefined)
+      return true
+    case "display":
+      node.setDisplay(value === "none" ? Display.None : Display.Flex)
+      return true
+    case "boxSizing":
+      node.setBoxSizing(value === "content-box" ? BoxSizing.ContentBox : BoxSizing.BorderBox)
+      return true
+    case "direction":
+      node.setDirection(value === "rtl" ? Direction.RTL : value === "ltr" ? Direction.LTR : Direction.Inherit)
       return true
     case "position":
       node.setPositionType(value === "absolute" ? PositionType.Absolute : PositionType.Relative)

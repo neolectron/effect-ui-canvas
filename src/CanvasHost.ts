@@ -16,7 +16,7 @@ import * as Paint from "./Paint.ts"
 import * as Rect from "./Rect.ts"
 import * as TextLayout from "./TextLayout.ts"
 import type { Bitmap } from "./Style.ts"
-import { clips, each, Element, type Node, stacked, Text } from "./Tree.ts"
+import { clips, each, Element, inheritedShows, type Node, shows, stacked, Text } from "./Tree.ts"
 
 /** The pixels of one damaged rectangle, as they are after the commit, row by row in RGBA. */
 export const Patch = Schema.Struct({
@@ -35,11 +35,20 @@ export type Frame = typeof Frame.Type
 const measureKeys = new Set([
   "fontSize",
   "fontWeight",
+  "fontStyle",
   "fontFamily",
+  "textTransform",
   "lineHeight",
   "letterSpacing",
   "whiteSpace",
   "maxLines",
+])
+
+const corners = new Set([
+  "borderTopLeftRadius",
+  "borderTopRightRadius",
+  "borderBottomRightRadius",
+  "borderBottomLeftRadius",
 ])
 
 export class CanvasHost extends Context.Service<
@@ -305,12 +314,28 @@ export const layer = (options: {
       }
 
       /**
+       * Takes an element out with `display: "none"`: where it and everything
+       * inside it painted is damaged, and they have no box until it shows again.
+       */
+      const hide = (element: Element) => {
+        each(element, (e) => {
+          if (e.paintBounds !== undefined) damageAt(e, e.paintBounds)
+        })
+        each(element, (e) => {
+          e.box = undefined
+          e.paintBounds = undefined
+          e.bounds = undefined
+        })
+      }
+
+      /**
        * Puts every element at its box: where Yoga laid it out, less the
-       * scroll of the containers it is in. Records old and new box of every
-       * element that moved as damage, and returns the element's bounds.
+       * scroll of the containers it is in. Records old and new paint bounds
+       * of every element that moved as damage, and returns the element's
+       * bounds.
        */
       const place = (element: Element, x: number, y: number): Rect.Rect => {
-        let bounds = element.box!
+        let bounds = element.paintBounds ?? element.box!
         // Clamped to how far the content reaches, which a layout may have changed.
         if (element.style.overflow === "scroll") {
           const range = scrollRange(element)
@@ -322,6 +347,10 @@ export const layer = (options: {
         }
         for (const child of element.children) {
           if (child._tag !== "Element") continue
+          if (child.style.display === "none") {
+            if (child.box !== undefined) hide(child)
+            continue
+          }
           const l = child.yoga.getComputedLayout()
           const box = {
             x: x + l.left - element.scrollLeft,
@@ -332,8 +361,10 @@ export const layer = (options: {
           if (child.box === undefined || !Rect.equals(child.box, box)) {
             if (child.box?.width !== box.width || child.box.height !== box.height) child.raster = undefined
             const canvas = canvasOf(child)
-            if (child.box !== undefined) damageAt(child, child.box)
-            damageAt(child, box)
+            if (child.paintBounds !== undefined) damageAt(child, child.paintBounds)
+            const paintBounds = Paint.paintBounds(child, box)
+            damageAt(child, paintBounds)
+            child.paintBounds = paintBounds
             // A clip that moved changes what the layers inside it show.
             if (clips(child))
               for (const layer of layers)
@@ -356,7 +387,7 @@ export const layer = (options: {
         let right = 0
         let bottom = 0
         for (const child of element.children) {
-          if (child._tag !== "Element") continue
+          if (child._tag !== "Element" || child.style.display === "none") continue
           const c = child.yoga.getComputedLayout()
           right = Math.max(right, c.left + c.width)
           bottom = Math.max(bottom, c.top + c.height)
@@ -381,13 +412,25 @@ export const layer = (options: {
         placesDirty = false
         if (layersDirty) syncLayers()
         layersDirty = false
-        for (const element of dirty) if (element.box !== undefined && attached(element)) damageAt(element, element.box)
+        for (const element of dirty)
+          if (element.box !== undefined && attached(element)) {
+            // Its paint may reach further or less far than it did: both are damaged.
+            const next = Paint.paintBounds(element, element.box)
+            if (element.paintBounds !== undefined) damageAt(element, element.paintBounds)
+            damageAt(element, next)
+            if (element.paintBounds === undefined || !Rect.equals(element.paintBounds, next)) {
+              element.paintBounds = next
+              // The bounds around it hold it too, until the next layout tightens them.
+              for (let at: Element | undefined = element; at !== undefined; at = at.parent)
+                at.bounds = at.bounds === undefined ? next : Rect.union(at.bounds, next)
+            }
+          }
         // Its own clip may be what changed: only the clips around it hold.
         for (const element of dirtySubtrees)
           if (attached(element)) {
             const clip = clipOf(element)
             each(element, (e) => {
-              const visible = e.box === undefined ? undefined : Rect.intersection(e.box, clip)
+              const visible = e.paintBounds === undefined ? undefined : Rect.intersection(e.paintBounds, clip)
               if (visible !== undefined && !Rect.isEmpty(visible)) canvasOf(e).damage.push(visible)
             })
           }
@@ -447,18 +490,28 @@ export const layer = (options: {
         })),
       })
 
-      /** The innermost element of `layer`'s canvas under the point, topmost first. */
-      const hitIn = (element: Element, x: number, y: number, layer: Element | undefined): Element | undefined => {
+      /**
+       * The innermost element of `layer`'s canvas under the point, topmost
+       * first. A hidden element is never hit, but a visible one inside it is.
+       */
+      const hitIn = (
+        element: Element,
+        x: number,
+        y: number,
+        layer: Element | undefined,
+        parentShows: boolean,
+      ): Element | undefined => {
         const box = element.box
         if (box === undefined || (element !== layer && Paint.isLayer(element))) return undefined
         const inside = Rect.containsPoint(box, x, y)
         if (clips(element) && !inside) return undefined
+        const visible = shows(element, parentShows)
         const children = stacked(element)
         for (let i = children.length - 1; i >= 0; i--) {
-          const found = hitIn(children[i]!, x, y, layer)
+          const found = hitIn(children[i]!, x, y, layer, visible)
           if (found !== undefined) return found
         }
-        return inside ? element : undefined
+        return inside && visible ? element : undefined
       }
 
       /** The element under the point: the layers on top first, as they are composited, then the base. */
@@ -468,10 +521,10 @@ export const layer = (options: {
           let clipped = false
           for (let at = layer.parent; at !== undefined; at = at.parent)
             if (clips(at) && at.box !== undefined && !Rect.containsPoint(at.box, x, y)) clipped = true
-          const found = clipped ? undefined : hitIn(layer, x, y, layer)
+          const found = clipped ? undefined : hitIn(layer, x, y, layer, inheritedShows(layer))
           if (found !== undefined) return found
         }
-        return hitIn(root, x, y, undefined)
+        return hitIn(root, x, y, undefined, true)
       }
 
       /** The element from `start` up that handles `event`. */
@@ -511,19 +564,33 @@ export const layer = (options: {
         }
       }
 
-      /** What the element shows for a property: its `active` value while pressed, its `hover` value while hovered, else its own. */
+      /**
+       * What the element shows for a property: its `active` value while
+       * pressed, its `hover` value while hovered, else its own. A state's
+       * `borderRadius` sets every corner, as a CSS shorthand would, so it
+       * hides the element's own corner properties.
+       */
       const effective = (element: Element, name: string): unknown => {
-        const active = element.declared.active as Record<string, unknown> | undefined
-        if (element.pressed && active?.[name] !== undefined) return active[name]
-        const hover = element.declared.hover as Record<string, unknown> | undefined
-        if (element.hovered && hover?.[name] !== undefined) return hover[name]
+        const states = [
+          element.pressed ? (element.declared.active as Record<string, unknown> | undefined) : undefined,
+          element.hovered ? (element.declared.hover as Record<string, unknown> | undefined) : undefined,
+        ]
+        for (const state of states) {
+          if (state?.[name] !== undefined) return state[name]
+          if (corners.has(name) && state?.borderRadius !== undefined) return undefined
+        }
         return element.declared[name]
       }
 
+      /** The properties some styles set; `borderRadius` stands for the corners too. */
       const keysOf = (...styles: ReadonlyArray<unknown>): Set<string> => {
         const keys = new Set<string>()
         for (const style of styles)
-          if (typeof style === "object" && style !== null) for (const key in style) keys.add(key)
+          if (typeof style === "object" && style !== null)
+            for (const key in style) {
+              keys.add(key)
+              if (key === "borderRadius") for (const corner of corners) keys.add(corner)
+            }
         return keys
       }
 
@@ -534,8 +601,9 @@ export const layer = (options: {
         if (value === undefined) delete node.style[name]
         else node.style[name] = value
         if (Layout.apply(node.yoga, name, node.style)) layoutDirty = true
-        // `zIndex` changes what it paints over and under: its whole subtree is repainted where it lies.
-        if (name === "opacity" || name === "overflow" || name === "zIndex") dirtySubtrees.add(node)
+        // `zIndex` changes what it paints over and under, and `visibility` is inherited: its whole subtree is repainted where it lies.
+        if (name === "opacity" || name === "overflow" || name === "zIndex" || name === "visibility")
+          dirtySubtrees.add(node)
         if (name === "zIndex" && layerMarks.size > 0) layersDirty = true
         if (name === "layer") {
           if (value === true) layerMarks.add(node)
@@ -649,8 +717,11 @@ export const layer = (options: {
         remove: (node) => {
           if (node._tag === "Element") {
             each(node, (element) => {
-              if (element.box !== undefined) damageAt(element, element.box)
+              if (element.paintBounds !== undefined) damageAt(element, element.paintBounds)
+            })
+            each(node, (element) => {
               element.box = undefined
+              element.paintBounds = undefined
             })
             detached.add(node)
             if (layerMarks.size > 0) layersDirty = true

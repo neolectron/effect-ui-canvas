@@ -15,14 +15,37 @@ import { textOf } from "./Tree.ts"
 
 const defaultFont = { size: 14, family: "sans-serif" }
 
-const fontSizeOf = (style: Record<string, unknown>): number =>
+export const fontSizeOf = (style: Record<string, unknown>): number =>
   (style.fontSize as number | undefined) ?? defaultFont.size
 
 /** The canvas font of a text style. */
 export const fontOf = (style: Record<string, unknown>): string =>
-  `${style.fontWeight ?? "normal"} ${fontSizeOf(style)}px ${
+  `${style.fontStyle ?? "normal"} ${style.fontWeight ?? "normal"} ${fontSizeOf(style)}px ${
     (style.fontFamily as string | undefined) ?? defaultFont.family
   }`
+
+const words = new Intl.Segmenter(undefined, { granularity: "word" })
+
+/**
+ * The text as `textTransform` shows it, as CSS: every letter in upper or
+ * lower case, or the first letter of each word in upper case.
+ */
+export const transform = (text: string, textTransform: unknown): string => {
+  switch (textTransform) {
+    case "uppercase":
+      return text.toUpperCase()
+    case "lowercase":
+      return text.toLowerCase()
+    case "capitalize": {
+      let out = ""
+      for (const { segment, isWordLike } of words.segment(text))
+        out += isWordLike ? segment.replace(/\p{L}/u, (letter) => letter.toUpperCase()) : segment
+      return out
+    }
+    default:
+      return text
+  }
+}
 
 /**
  * The height of one line, as CSS computes `line-height`: a number times the
@@ -62,9 +85,9 @@ export interface Cache {
 const whiteSpaceOf = (style: Record<string, unknown>) =>
   (style.whiteSpace as "normal" | "nowrap" | "pre-wrap" | undefined) ?? "normal"
 
-/** The text prepared for its font and white-space; prepared again only when one of them changes. */
+/** The text prepared for its case, font and white-space; prepared again only when one of them changes. */
 export const prepared = (element: Element): PreparedTextWithSegments => {
-  const text = textOf(element)
+  const text = transform(textOf(element), element.style.textTransform)
   const font = fontOf(element.style)
   const whiteSpace = whiteSpaceOf(element.style) === "pre-wrap" ? "pre-wrap" : "normal"
   const letterSpacing = letterSpacingOf(element.style)

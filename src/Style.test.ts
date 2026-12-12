@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import { CanvasHost } from "./CanvasHost.ts"
 import * as Paint from "./Paint.ts"
 import * as Rect from "./Rect.ts"
-import { freshPaint, layer, mountScene, pixel, staleYogaStyles } from "./testing/Harness.ts"
+import { freshLayout, freshPaint, layer, mountScene, pixel, staleYogaStyles } from "./testing/Harness.ts"
+import * as TextLayout from "./TextLayout.ts"
 import { box, type SceneNode, text } from "./testing/Scene.ts"
 import type { BoxStyle, TextStyle } from "./Style.ts"
 
@@ -310,5 +311,185 @@ describe("zIndex", () => {
       assert.deepStrictEqual(pixel(yield* host.snapshot, 100, 30, 20), [255, 0, 0, 255])
       assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
     }).pipe(Effect.scoped, Effect.provide(layer(100, 50))),
+  )
+})
+
+describe("Yoga passthrough", () => {
+  const holder = (style: BoxStyle, ...children: Array<SceneNode>) =>
+    box("root", { width: 200, height: 100, alignItems: "flex-start" }, box("h", style, ...children))
+
+  it.live("aspectRatio keeps width over height when one side is set; removing it restores the default", () =>
+    Effect.gen(function* () {
+      const scene = yield* mountScene(holder({ width: 40, aspectRatio: 2 }))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 40, 20))
+      yield* scene.set(holder({ width: 40, aspectRatio: 0.5 }))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 40, 80))
+      yield* scene.set(holder({ height: 30, aspectRatio: 2 }))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 60, 30))
+      yield* scene.set(holder({ width: 40 }))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 40, 0))
+      assert.deepStrictEqual(yield* staleYogaStyles, [])
+    }).pipe(Effect.scoped, Effect.provide(layer(200, 100))),
+  )
+
+  it.live("alignContent places the lines of a wrapping container", () =>
+    Effect.gen(function* () {
+      const grid = (alignContent?: BoxStyle["alignContent"]) =>
+        holder(
+          { width: 100, height: 100, flexDirection: "row", flexWrap: "wrap", alignContent },
+          ...[0, 1, 2, 3].map((i) => box(`i${i}`, { width: 40, height: 20, background: "#ff0000" })),
+        )
+      // Two lines of two items, 20 px each, in 100 px.
+      const scene = yield* mountScene(grid())
+      const lineTops = () => [scene.at(0, 0).box!.y, scene.at(0, 2).box!.y]
+      assert.deepStrictEqual(lineTops(), [0, 20], "flex-start, Yoga's default")
+      const cases: ReadonlyArray<[BoxStyle["alignContent"], ReadonlyArray<number>]> = [
+        ["center", [30, 50]],
+        ["flex-end", [60, 80]],
+        ["space-between", [0, 80]],
+        ["space-around", [15, 65]],
+        ["space-evenly", [20, 60]],
+        ["stretch", [0, 50]],
+        [undefined, [0, 20]],
+      ]
+      for (const [value, want] of cases) {
+        yield* scene.set(grid(value))
+        assert.deepStrictEqual(lineTops(), want, String(value))
+      }
+      assert.deepStrictEqual(yield* staleYogaStyles, [])
+      assert.deepStrictEqual(yield* scene.host.snapshot, yield* freshPaint)
+    }).pipe(Effect.scoped, Effect.provide(layer(200, 100))),
+  )
+
+  it.live("boxSizing: content-box adds padding and border to width and height", () =>
+    Effect.gen(function* () {
+      const scene = yield* mountScene(holder({ width: 40, height: 20, padding: 5, borderWidth: 2 }))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 40, 20))
+      yield* scene.set(holder({ width: 40, height: 20, padding: 5, borderWidth: 2, boxSizing: "content-box" }))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 54, 34))
+      yield* scene.set(holder({ width: 40, height: 20, padding: 5, borderWidth: 2, boxSizing: "border-box" }))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 40, 20))
+      assert.deepStrictEqual(yield* staleYogaStyles, [])
+    }).pipe(Effect.scoped, Effect.provide(layer(200, 100))),
+  )
+
+  it.live("direction: rtl lays a row out from the right, and is inherited", () =>
+    Effect.gen(function* () {
+      const row = (direction?: BoxStyle["direction"], inner?: BoxStyle["direction"]) =>
+        holder(
+          { width: 100, height: 40, flexDirection: "row", direction },
+          box("a", { width: 20, height: 20, background: "#ff0000" }),
+          box(
+            "b",
+            { flexDirection: "row", width: 50, height: 20, direction: inner },
+            box("c", { width: 10, height: 10 }),
+          ),
+        )
+      const scene = yield* mountScene(row())
+      assert.deepStrictEqual([scene.at(0, 0).box!.x, scene.at(0, 1).box!.x, scene.at(0, 1, 0).box!.x], [0, 20, 20])
+      const [frame] = yield* scene.set(row("rtl"))
+      // a at the right end; b to its left; c, inheriting rtl, at b's right end.
+      assert.deepStrictEqual([scene.at(0, 0).box!.x, scene.at(0, 1).box!.x, scene.at(0, 1, 0).box!.x], [80, 30, 70])
+      assert.isTrue(covered(frame!.damage, boxOf(0, 0, 20, 20)) && covered(frame!.damage, boxOf(80, 0, 20, 20)))
+      yield* scene.set(row("rtl", "ltr"))
+      assert.strictEqual(scene.at(0, 1, 0).box!.x, 30, "c's parent sets ltr again")
+      assert.deepStrictEqual(yield* staleYogaStyles, [])
+      assert.deepStrictEqual(yield* scene.host.snapshot, yield* freshPaint)
+    }).pipe(Effect.scoped, Effect.provide(layer(200, 100))),
+  )
+
+  it.live("display: none takes the element out of layout, paint and hits, and damages where it was", () =>
+    Effect.gen(function* () {
+      const host = yield* CanvasHost
+      const page = (display?: BoxStyle["display"]) =>
+        box(
+          "root",
+          { width: 200, height: 100, alignItems: "flex-start", background: "#000000" },
+          box("gone", { width: 60, height: 30, background: "#ff0000", display }, text("in", { fontSize: 10 }, "x")),
+          text("after", { width: 60, height: 30, background: "#0000ff" }, "after"),
+          text("under", { position: "absolute", left: 0, top: 0, width: 50, height: 20, zIndex: -1 }, "under"),
+        )
+      const scene = yield* mountScene(page())
+      assert.deepStrictEqual(scene.at(1).box, boxOf(0, 30, 60, 30))
+      const [frame] = yield* scene.set(page("none"))
+      assert.isUndefined(scene.at(0).box)
+      assert.isUndefined(scene.at(0, 0).box, "and everything inside it")
+      assert.deepStrictEqual(scene.at(1).box, boxOf(0, 0, 60, 30), "the next one moves up")
+      assert.isTrue(covered(frame!.damage, boxOf(0, 0, 60, 60)))
+      const snapshot = yield* host.snapshot
+      assert.deepStrictEqual(pixel(snapshot, 200, 5, 25), [0, 0, 255, 255], "not painted: the next box shows")
+      assert.deepStrictEqual(snapshot, yield* freshPaint)
+      // A click lands on what is there now, never on the hidden box.
+      host.pointer("down", 65, 5)
+      host.pointer("up", 65, 5)
+      yield* scene.next
+      assert.deepStrictEqual(scene.root.model()?.clicks, [])
+      host.pointer("down", 5, 5)
+      host.pointer("up", 5, 5)
+      yield* scene.next
+      assert.deepStrictEqual(scene.root.model()?.clicks, ["after"])
+      yield* scene.set(page("flex"))
+      assert.deepStrictEqual(scene.at(0).box, boxOf(0, 0, 60, 30))
+      assert.isDefined(scene.at(0, 0).box)
+      assert.deepStrictEqual(pixel(yield* host.snapshot, 200, 50, 25), [255, 0, 0, 255])
+      assert.deepStrictEqual(yield* staleYogaStyles, [])
+      assert.deepStrictEqual(yield* freshLayout, [])
+      assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
+    }).pipe(Effect.scoped, Effect.provide(layer(200, 100))),
+  )
+})
+
+describe("text style", () => {
+  const line = (style: TextStyle, content = "Hello world") =>
+    box("root", { width: 300, height: 60, alignItems: "flex-start" }, text("t", { fontSize: 20, ...style }, content))
+
+  it.live("fontStyle: italic draws the slanted font, measured in it, and prepares the text again", () =>
+    Effect.gen(function* () {
+      const host = yield* CanvasHost
+      const scene = yield* mountScene(line({}))
+      const upright = yield* host.snapshot
+      const prepared = scene.at(0).typeset.prepared
+      yield* scene.set(line({ fontStyle: "italic" }))
+      assert.notStrictEqual(scene.at(0).typeset.prepared, prepared, "prepared again")
+      assert.include(scene.at(0).typeset.prepared!.key, "italic")
+      const ctx = host.surface.context
+      ctx.font = "italic normal 20px sans-serif"
+      assert.strictEqual(scene.at(0).box!.width, Math.ceil(ctx.measureText("Hello world").width))
+      const italic = yield* host.snapshot
+      assert.notDeepEqual(italic, upright)
+      assert.deepStrictEqual(italic, yield* freshPaint)
+      yield* scene.set(line({ fontStyle: "normal" }))
+      assert.deepStrictEqual(yield* host.snapshot, upright)
+    }).pipe(Effect.scoped, Effect.provide(layer(300, 60))),
+  )
+
+  it("textTransform changes the case as CSS does", () => {
+    assert.strictEqual(TextLayout.transform("héllo wörld", "uppercase"), "HÉLLO WÖRLD")
+    assert.strictEqual(TextLayout.transform("Straße", "uppercase"), "STRASSE")
+    assert.strictEqual(TextLayout.transform("HeLLo", "lowercase"), "hello")
+    assert.strictEqual(
+      TextLayout.transform("hello wORLD, 42 apples and élan-vital", "capitalize"),
+      "Hello WORLD, 42 Apples And Élan-Vital",
+    )
+    assert.strictEqual(TextLayout.transform("as is", "none"), "as is")
+  })
+
+  it.live("textTransform is applied before measuring: an uppercase label is as wide as its capitals", () =>
+    Effect.gen(function* () {
+      const host = yield* CanvasHost
+      const scene = yield* mountScene(line({}, "status: ok"))
+      const ctx = host.surface.context
+      ctx.font = "normal normal 20px sans-serif"
+      assert.strictEqual(scene.at(0).box!.width, Math.ceil(ctx.measureText("status: ok").width))
+      const [frame] = yield* scene.set(line({ textTransform: "uppercase" }, "status: ok"))
+      const upper = Math.ceil(ctx.measureText("STATUS: OK").width)
+      assert.isAbove(upper, Math.ceil(ctx.measureText("status: ok").width))
+      assert.strictEqual(scene.at(0).box!.width, upper)
+      assert.isTrue(covered(frame!.damage, scene.at(0).box!))
+      assert.deepStrictEqual(TextLayout.lines(scene.at(0), upper, ctx).lines[0]!.text, "STATUS: OK")
+      yield* scene.set(line({ textTransform: "capitalize" }, "status: ok"))
+      assert.strictEqual(scene.at(0).box!.width, Math.ceil(ctx.measureText("Status: Ok").width))
+      assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
+    }).pipe(Effect.scoped, Effect.provide(layer(300, 60))),
   )
 })
