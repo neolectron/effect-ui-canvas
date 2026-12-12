@@ -149,15 +149,16 @@ const clipTo = (ctx: Context2D, r: Rect.Rect) => {
 }
 
 /**
- * Whether the element's own paint has anti-aliased geometry: a path, rounded
- * corners or a border. Skia shades such edges differently when a clip cuts
- * through them, so they are drawn once into the element's own bitmap and
- * blitted, which comes out the same under any clip.
+ * Whether the element's own paint is drawn once into a bitmap of its own and
+ * blitted. Skia blends curved edges (paths, rounded corners) and the seams of
+ * a scaled image differently when a clip cuts near them, even a clip on whole
+ * pixels; a whole-pixel blit of a bitmap comes out the same under any clip.
+ * Straight, axis-aligned edges, such as a square border even of a fractional
+ * width, blend the same under any clip and are drawn directly. The oracle
+ * test fails when any of the three kinds kept here is drawn directly.
  */
 const rastered = (element: Element): boolean =>
-  element.tag === "path" ||
-  ((element.style.borderRadius as number | undefined) ?? 0) > 0 ||
-  (((element.style.borderWidth as number | undefined) ?? 0) > 0 && element.style.borderColor !== undefined)
+  element.tag === "path" || element.tag === "image" || ((element.style.borderRadius as number | undefined) ?? 0) > 0
 
 /** The element's own paint at the size of `box`, in a surface of its own. */
 export const rasterize = (
@@ -204,12 +205,14 @@ const paintElement = (ctx: Context2D, element: Element, clip: Rect.Rect, alpha: 
 }
 
 /**
- * Repaints `area` from scratch: clears it, then paints every element that
- * reaches into it, back to front. Every element paints only inside its own
+ * Repaints `rect`, grown to whole pixels, from scratch: clears it, then
+ * paints every element that reaches into it, back to front. Every element paints only inside its own
  * box, and nothing it paints depends on where `area` cuts it, so the area's
  * pixels come out exactly as a full paint makes them.
  */
-export const repaint = (ctx: Context2D, root: Element, area: Rect.Rect, raster: Raster): void => {
+export const repaint = (ctx: Context2D, root: Element, rect: Rect.Rect, raster: Raster): void => {
+  // Whole pixels only: a clip partway through a pixel would blend the old pixel with the new.
+  const area = Rect.snap(rect)
   ctx.save()
   clipTo(ctx, area)
   ctx.clearRect(area.x, area.y, area.width, area.height)

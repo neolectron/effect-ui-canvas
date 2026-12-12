@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { CanvasHost } from "./CanvasHost.ts"
 import { Graphics } from "./Graphics.ts"
+import * as Paint from "./Paint.ts"
 import { freshPaint, layer, mountScene, pixel, settle } from "./testing/Harness.ts"
 import { box, image, path, type SceneNode, text } from "./testing/Scene.ts"
 
@@ -191,5 +193,45 @@ describe("paint", () => {
       assert.deepStrictEqual(stroked(25, 25), [0, 0, 255, 255], "2 viewBox units = 10 px thick")
       assert.deepStrictEqual(stroked(25, 31), [0, 0, 0, 0])
     }),
+  )
+
+  it.live("a repaint rectangle partway through pixels is grown to whole pixels before the clip and the clear", () =>
+    Effect.gen(function* () {
+      const { host } = yield* mountScene(
+        box(
+          "root",
+          { width: W, height: H, background: "#102030" },
+          box("b", { width: 40, height: 30, background: "#ff0000" }),
+        ),
+      )
+      const graphics = yield* Graphics
+      const ctx = host.surface.context
+      // Scribble over the surface, then repaint a rectangle that starts and ends inside pixels.
+      ctx.fillStyle = "#00ff00"
+      ctx.beginPath()
+      ctx.rect(0, 0, W, H)
+      ctx.fill()
+      Paint.repaint(ctx, host.root, { x: 10.6, y: 5.2, width: 20.1, height: 10.5 }, (e, b) =>
+        Paint.rasterize(graphics.make, e, b),
+      )
+      const snapshot = yield* host.snapshot
+      // Every pixel the rectangle touches, edges included, is fully repainted; the ones next to it are not.
+      for (const [x, y] of [
+        [10, 5],
+        [30, 15],
+        [10, 15],
+        [30, 5],
+        [20, 10],
+      ] as const)
+        assert.deepStrictEqual(pixel(snapshot, W, x, y), [255, 0, 0, 255], `${x},${y}`)
+      for (const [x, y] of [
+        [9, 10],
+        [31, 10],
+        [20, 4],
+        [20, 16],
+      ] as const)
+        assert.deepStrictEqual(pixel(snapshot, W, x, y), [0, 255, 0, 255], `${x},${y}`)
+      void (yield* CanvasHost)
+    }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
   )
 })

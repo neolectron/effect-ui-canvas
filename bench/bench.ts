@@ -18,6 +18,7 @@ import { Graphics } from "../src/Graphics.ts"
 import * as NodeGraphics from "../src/NodeGraphics.ts"
 import * as Paint from "../src/Paint.ts"
 import type { Rect } from "../src/Rect.ts"
+import { each, type Element } from "../src/Tree.ts"
 import { Message, Scene, type SceneNode, box, text } from "../src/testing/Scene.ts"
 
 const cell = (i: number, value: number, progress: number): SceneNode =>
@@ -85,6 +86,18 @@ const time = (runs: number, f: () => void) => {
   return median(samples)
 }
 
+/** The element bitmaps the host keeps: how many, and their pixels' bytes. */
+const rasters = (root: Element) => {
+  let count = 0
+  let bytes = 0
+  each(root, (element) => {
+    if (element.raster === undefined) return
+    count++
+    bytes += element.raster.width * element.raster.height * 4
+  })
+  return `${count} (${Math.round(bytes / 1024)} KB)`
+}
+
 const ms = (n: number) => `${n.toFixed(3)} ms`
 
 const area = (rects: ReadonlyArray<Rect>) => rects.reduce((sum, r) => sum + r.width * r.height, 0)
@@ -138,14 +151,15 @@ const run = Effect.fnUntraced(function* (surface: (typeof surfaces)[number], upd
     damagedRead,
     fullRead,
     endToEnd: median(latencies),
+    bitmaps: rasters(host.root),
   }
 })
 
 const program = Effect.gen(function* () {
   yield* Console.log(
-    "| Surface | Update | Damage | Pixels | Paint: damaged | Paint: full | Speed-up | + read-back: damaged | + read-back: full | Speed-up | Whole update |",
+    "| Surface | Update | Damage | Pixels | Paint: damaged | Paint: full | Speed-up | + read-back: damaged | + read-back: full | Speed-up | Whole update | Cached bitmaps |",
   )
-  yield* Console.log("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+  yield* Console.log("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
   for (const surface of surfaces)
     for (const update of updates) {
       const r = yield* run(surface, update).pipe(
@@ -155,7 +169,7 @@ const program = Effect.gen(function* () {
         ),
       )
       yield* Console.log(
-        `| ${r.surface} | ${r.update} | ${r.damage} | ${r.share.toFixed(1)}% | ${ms(r.damaged)} | ${ms(r.full)} | ${(r.full / r.damaged).toFixed(0)}× | ${ms(r.damagedRead)} | ${ms(r.fullRead)} | ${(r.fullRead / r.damagedRead).toFixed(0)}× | ${ms(r.endToEnd)} |`,
+        `| ${r.surface} | ${r.update} | ${r.damage} | ${r.share.toFixed(1)}% | ${ms(r.damaged)} | ${ms(r.full)} | ${(r.full / r.damaged).toFixed(0)}× | ${ms(r.damagedRead)} | ${ms(r.fullRead)} | ${(r.fullRead / r.damagedRead).toFixed(0)}× | ${ms(r.endToEnd)} | ${r.bitmaps} |`,
       )
     }
 })
