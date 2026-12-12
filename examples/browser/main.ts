@@ -1,7 +1,7 @@
 /**
  * The dashboard in a browser. The library paints into its own surface; the
- * page copies just each frame's damage onto its <canvas>, as a device would.
- * The damage rectangles flash on an overlay, and the counter compares the
+ * page copies just each frame's repainted areas onto its <canvas>, as a device would.
+ * The repainted areas flash on an overlay, and the counter compares the
  * pixels repainted with what full repaints would cost.
  */
 import { Effect, Layer, Stream } from "effect"
