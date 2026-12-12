@@ -9,8 +9,9 @@ changed, not the whole screen.
 
 ![The dashboard example in Chrome, with each frame's damage rectangles flashing in red](docs/screenshot.png)
 
-_The [browser example](examples/browser): a live dashboard. Red boxes flash where each frame repainted;
-the counter shows about 11% of the pixels a full repaint would touch._
+_The [browser example](examples/browser), in Chrome: a live dashboard with a wrapped paragraph, a scrolled
+list (its damage stays in the viewport), a button under the pointer and a spinner on a layer of its own. Red boxes
+flash where each frame repainted; the counter shows about 4% of the pixels a full repaint would touch._
 
 ## Example
 
@@ -58,20 +59,27 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
 
 - **Elements**: `box`, `text`, `image`, `path`, defined as an effect/ui vocabulary, so `h.box` & co. are typed in
   any `Canvas.component`.
-- **Style** with `.style({...})`, typed per element:
+- **Style** with `.style({...})`, typed per element (Schemas in [Style.ts](src/Style.ts)):
   - layout (Yoga): `width`, `height`, `min/max*`, `flexDirection`, `flexGrow/Shrink/Basis`, `flexWrap`, `gap`,
     `padding`, `margin`, `alignItems`, `alignSelf`, `justifyContent`, `position: "absolute"` with
-    `top/right/bottom/left`, `overflow: "hidden"`, `borderWidth`. Numbers are pixels; `"50%"` and `"auto"` work.
+    `top/right/bottom/left`, `overflow: "hidden" | "scroll"`, `borderWidth`. Numbers are pixels; `"50%"` and
+    `"auto"` work.
   - paint: `background` (a colour or `{ angle, stops }` linear gradient), `borderRadius`, `borderColor`,
-    `opacity` (applies to the subtree).
-  - text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `lineHeight`, `textAlign`, `ellipsis`.
+    `opacity` (applies to the subtree), `layer: true` (a canvas of its own, below).
+  - states: `hover: {...}` and `active: {...}` take paint (`background`, `borderColor`, `borderRadius`,
+    `opacity`, `color`, `fill`, `stroke`) shown while the pointer is over the element or presses it.
+  - text: `color`, `fontSize`, `fontWeight`, `fontFamily`, `lineHeight`, `textAlign`,
+    `whiteSpace: "normal" | "nowrap" | "pre-wrap"`, `maxLines`.
   - image: `src` (encoded bytes, decoded once, or a decoded image) and `fit: "contain" | "cover" | "fill"`.
   - path: SVG `d`, `viewBox`, `fill`, `stroke`, `strokeWidth`, `lineCap`, `lineJoin`.
 - **Frames**: `host.frames` is a `Stream<Frame>`; `Frame = { damage: Rect[], patches: { rect, rgba }[] }`.
-  The first frame is the whole surface, so a late subscriber can draw everything once.
-- **Input**: `host.pointer("down" | "pointerup", x, y)` hit-tests the point and runs the innermost
-  element's handler (`pointerdown`, `pointerup`, `click`), like a click in a browser.
-- **Snapshots**: `host.snapshot` (RGBA) and `host.png`.
+  The first frame is the whole surface, so a late subscriber can draw everything once. Commits are coalesced
+  into at most `maxFps` frames a second (`CanvasHost.layer({ width, height, maxFps })`, 60 by default);
+  `host.flush` paints what is pending at once.
+- **Input**: `host.pointer("move" | "down" | "up" | "leave", x, y)` drives `hover` and `active`, and runs the
+  innermost element's handler (`pointerdown`, `pointerup`, `click`) like a click in a browser.
+  `host.wheel(x, y, dx, dy)` scrolls the `overflow: "scroll"` containers under the point.
+- **Snapshots**: `host.snapshot` (RGBA), `host.png`, and `host.canvases()` (the base and each layer).
 - **Backends**: `NodeGraphics.layer()` on [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas) (Skia), with
   DejaVu Sans bundled as the default font so text looks the same everywhere; `BrowserGraphics.layer` on
   `OffscreenCanvas`. Both implement one small `Graphics` service, so another backend is a Layer.
@@ -82,71 +90,136 @@ effect/ui already tells a host exactly what changed: it diffs each view and call
 changes. The host just has to remember what each call invalidates.
 
 ```
- message ─▶ update ─▶ view ─▶ effect/ui diff
-                                 │  setProp / setText / insert / remove   (only real changes)
-                                 ▼
-                     mark the element:  paint-only │ layout │ whole subtree (opacity, overflow)
+ message ─▶ update ─▶ view ─▶ effect/ui diff                      pointer / wheel (no view runs)
+                                 │  setProp / setText / insert / remove        │ hover, active, scroll
+                                 ▼                                             ▼
+                     mark the element:  paint-only │ layout │ whole subtree │ boxes moved (scroll)
                                  │
-                       commit()  ▼
-   1. layout, if marked: Yoga computes boxes; every element whose box moved adds old ∪ new box
-   2. paint marks add the element's box; removed elements add where they were
+                       commit()  ▼   wakes the painter; the commits of this tick ride along,
+                                     and it paints no sooner than 1000 / maxFps ms after the last frame
+   1. layout, if marked: Yoga computes boxes; then every box is placed, less the scroll of its containers
+   2. every element whose box moved adds its old ∪ new box; paint marks add the element's box; removed
+      elements add where they were. Each rectangle is cut by the element's clipping ancestors and goes to
+      the canvas the element paints on: the base, or its layer
    3. merge into ≤ 4 rectangles (join the pair that wastes fewest pixels; whole surface if ≥ 75%)
-   4. for each rectangle: clip, clear, repaint the elements that reach into it, back to front
-   5. publish Frame { damage, patches }
+   4. each canvas repaints its own rectangles, grown to whole pixels: clip, clear, paint the elements that
+      reach into them, back to front
+   5. with layers, composite the frame's rectangles: base, then each layer in tree order (whole-pixel blits)
+   6. publish Frame { damage, patches }
 ```
 
 Two rules keep it exact:
 
 - **Every element paints only inside its own box** (it is clipped to it, borders are drawn inset). So a pixel can
   only change inside the old or new box of an element that changed: those boxes are the damage.
-- **Nothing an element paints depends on where the damage cuts it.** Skia shades anti-aliased edges (paths,
-  rounded corners, strokes) a little differently when a clip cuts through them. So elements with such edges
-  are drawn once into a small bitmap of their own and blitted, which comes out the same under any clip. The
-  bitmap is kept until the element's paint or size changes, which also makes unchanged shapes cheap.
+- **Nothing an element paints depends on where the damage cuts it.** Repaint rectangles are whole pixels
+  (snapped outward, as Leafer's `ceilPartPixel`). But Skia blends curved edges and the seams of a scaled image
+  differently when a clip cuts near them, even a whole-pixel clip. So paths, rounded corners and images are drawn
+  once into a bitmap of their own and blitted, which comes out the same under any clip; the bitmap is kept until
+  the element's paint or size changes. Straight, axis-aligned edges (a square border, even 1.5 px wide) are
+  clip-stable and drawn directly. Each kind was taken out of the cache and the oracle run over 200 seeds: paths
+  fail at seed 1, rounded corners at seed 61, images at seed 40 (they weren't cached before: a real bug); square
+  borders stay exact over 400 seeds, so they are no longer cached.
 
-The proof is a test, not this paragraph: [CanvasHost.oracle.test.ts](src/CanvasHost.oracle.test.ts) runs 24
-seeded random trees through 40 random mutations each (style changes, text, inserts, removals, reorders, moves).
-After every commit, the incrementally painted surface must equal a fresh full paint of the same tree **pixel for
-pixel**, and so must a device-side copy built only from the frames' patches. Breaking the damage on purpose
-(dropping the old box of a moved element, shrinking every rectangle by 1 px, forgetting removed elements, or
-keeping a stale bitmap) makes it fail.
+The proof is a test, not this paragraph: [CanvasHost.oracle.test.ts](src/CanvasHost.oracle.test.ts) runs 64
+seeded random trees through 40 random steps each: style changes (layers, scroll containers, states, fractional
+borders included), long, multi-line, CJK and emoji text, inserts, removals, reorders, moves, and, for a quarter of
+the steps, wheel and pointer input at random elements. After every step:
+
+- the layout must equal a fresh one, with every text measured anew (trees with a percentage height of an
+  auto-height parent are skipped: Yoga lays those out differently depending on history);
+- the incrementally painted surface must equal a fresh paint **pixel for pixel**: every canvas painted from
+  scratch, with lines broken anew and bitmaps drawn anew, then composited;
+- so must a device-side copy built only from the frames' patches.
+
+A second oracle does the same at 60 fps under `TestClock`, with 1 to 4 updates per frame (831 commits in 282
+frames). `SEEDS=400 pnpm vitest run src/CanvasHost.oracle.test.ts` runs longer; 400 seeds pass. Breaking things
+on purpose makes it fail: a stale lines cache, a missing re-measure, an image or path drawn without its bitmap, a
+commit that forgets earlier damage, a throttle that drops commits, damage sent to the wrong canvas, a new layer
+not erased from the base, a subtree whose damage is cut by its own new clip, state changes without damage, a
+wheel that doesn't move the boxes. (Each of these was tried; the unit tests catch the rest: no snapping, no
+re-clamping, damage not clipped to the viewport, hit-testing out of layer order.)
+
+## Text
+
+Text wraps to its width with [Pretext](https://github.com/chenglou/pretext): break opportunities, CJK, emoji and
+long words (cut between graphemes) as a browser breaks them, over widths measured with the backend's own canvas.
+Each element prepares its text once per text, font and white-space; a new width only breaks the prepared text
+again, which is arithmetic. Yoga's measure function uses the lines: a fixed width keeps it, a capped width shrinks
+to the widest line, an open width takes the natural one; the height is the lines'. `maxLines` cuts the rest and
+ends the last line in `…`. Pretext measures with a global `OffscreenCanvas`: the browser's, or in Node one whose
+context is Skia's, which `NodeGraphics.layer` installs, so lines are measured in the fonts they are painted in.
+
+## Layers
+
+`layer: true` paints the element and everything inside it on a full-size canvas of its own, kept between frames,
+like zrender's `zlevel`. A change inside it damages and repaints only that canvas; the frame is composited again
+from all canvases where it changed. In the example the spinner's frames repaint its 24 × 24 pixels on its layer and
+never touch the base (a test counts the base canvas's clears). A layer sits over everything outside it, in tree
+order, keeps its ancestors' opacity and clip, and pointer input hit-tests in that order too.
+
+## Scrolling, hover and active
+
+`overflow: "scroll"` clips like `"hidden"`; `host.wheel` scrolls the containers under the point, innermost first,
+each as far as its content reaches, and hands the rest to the one around it. Offsets are whole pixels. The
+offset shifts the boxes of everything inside, so damage, painting and hit-testing simply follow; the damage is cut
+to the viewport, which is repainted (no blit: the oracle proves the simple way exact). `hover` and `active` are
+applied by the host from pointer input, from the style the view declared, without running any view, and damage
+only the elements whose paint changed.
 
 ## Numbers
 
-`pnpm bench`, on @napi-rs/canvas 1.2.1 (Skia, CPU), Node 26, AMD Ryzen 5 3600. The surface is filled with a grid
-of metric cards (rounded corners, a label, a value, a progress bar with a gradient): 8 cards on 800×100, 48 on
-1200×800. Each update goes through effect/ui; then, on the same tree, we time a damaged repaint against a full one
-(median of 200–500 runs after warm-up).
+`pnpm bench`, on @napi-rs/canvas 1.2.1 (Skia, CPU), Node 24.22, AMD Ryzen 5 3600. The surface is filled with a
+grid of metric cards (rounded corners, a label, a value, a progress bar with a gradient): 8 cards on 800×100, 48 on
+1200×800. Each update goes through effect/ui (uncapped, `maxFps: Infinity`, so waiting for a frame isn't timed);
+then, on the same tree, we time a damaged repaint against a full one (median of 200–500 runs after warm-up).
 
-| Surface  | Update             | Damage | Pixels | Paint: damaged | Paint: full | Speed-up | + read-back: damaged | + read-back: full | Speed-up |
-| -------- | ------------------ | ------ | -----: | -------------: | ----------: | -------: | -------------------: | ----------------: | -------: |
-| 800×100  | one number changes | 75×25  |   2.3% |       0.042 ms |    0.360 ms |       9× |             0.084 ms |          0.469 ms |       6× |
-| 800×100  | progress bar ticks | 53×6   |   0.4% |       0.044 ms |    0.378 ms |       9× |             0.083 ms |          0.516 ms |       6× |
-| 1200×800 | one number changes | 175×25 |   0.5% |       0.041 ms |    2.157 ms |      53× |             0.229 ms |          3.986 ms |      17× |
-| 1200×800 | progress bar ticks | 122×6  |   0.1% |       0.042 ms |    2.158 ms |      51× |             0.211 ms |          4.104 ms |      19× |
+| Surface  | Update             | Damage | Pixels | Paint: damaged | Paint: full | Speed-up | + read-back: damaged | + read-back: full | Speed-up | Whole update | Cached bitmaps |
+| -------- | ------------------ | ------ | -----: | -------------: | ----------: | -------: | -------------------: | ----------------: | -------: | -----------: | -------------: |
+| 800×100  | one number changes | 75×25  |   2.3% |       0.046 ms |    0.395 ms |       9× |             0.090 ms |          0.530 ms |       6× |     0.474 ms |    24 (261 KB) |
+| 800×100  | progress bar ticks | 53×6   |   0.4% |       0.045 ms |    0.411 ms |       9× |             0.083 ms |          0.566 ms |       7× |     0.397 ms |    24 (261 KB) |
+| 1200×800 | one number changes | 175×25 |   0.5% |       0.048 ms |    2.405 ms |      50× |             0.228 ms |          4.104 ms |      18× |     1.099 ms |   144 (3.5 MB) |
+| 1200×800 | progress bar ticks | 122×6  |   0.1% |       0.042 ms |    2.355 ms |      56× |             0.212 ms |          4.198 ms |      20× |     0.976 ms |   144 (3.5 MB) |
 
 "Read-back" adds reading the pixels out (`getImageData`), which a device needs. On Skia, the first read after a
 draw costs about 0.15 ms at 1200×800 whatever the size of the rectangle, which is why that column gains less. The
-whole update, from message to frame, took 0.4 ms (800×100) and 1.3–1.5 ms (1200×800); most of that is effect/ui
-diffing the benchmark's whole tree, which re-renders from one root.
+whole update, from message to frame, is mostly effect/ui diffing the benchmark's whole tree, which re-renders from
+one root. "Cached bitmaps" are the elements drawn once into a bitmap of their own (here every card, track and bar
+has rounded corners).
 
-And what actually matters for a device: the bytes to send. One number changing on the strip is 75×25 pixels,
-2.3% of a full 800×100 frame.
+Measured the same way before these features (single-line text, every soft edge cached), the same rows took
+0.041–0.047 ms damaged and 0.38–0.40 / 2.10–2.25 ms full: damaged repaints are unchanged, full ones are 4–12%
+slower (lines are now looked up per text element, and painting goes through the canvas list). Dropping the bitmap
+for square borders, measured on the same grid with square bordered cards instead of rounded ones: 48 bitmaps
+(3.2 MB) before, none after on 1200×800, and 8 (239 KB) before, none after on 800×100; a full repaint draws the
+borders directly and costs 2.8 → 3.0 ms, a damaged one is unchanged.
+
+In the browser example (Chrome, 800×480, ticking 4 times a second, the spinner 10 times), the frames repaint about
+4% of the pixels full repaints would; a spinner frame is 24 × 24 pixels, 0.1%.
 
 ## Examples
 
-- `pnpm dev`: the [browser dashboard](examples/browser) (clock, counters, progress bars, a list that reorders,
-  a clickable card), with a toggle that flashes every damage rectangle and a live count of pixels repainted.
+- `pnpm dev`: the [browser dashboard](examples/browser) (clock, counters, progress bars, a wrapped paragraph, a
+  scrolling list that reorders and lights up under the pointer, a button with hover and pressed looks, a spinner
+  on a layer), with a toggle that flashes every damage rectangle and a live count of pixels repainted.
 - `pnpm example:node`: the same dashboard in Node; writes each frame to `out/frame-NN.png` and prints its damage.
 
 ## Limitations
 
-- Text is one line: no wrapping. Long text is clipped, or ends in `…` with `ellipsis: true`.
-- Yoga's defaults apply, not CSS's: `flexDirection` is `"column"` and `flexShrink` is `0`.
+- Text is one style per element: no spans, no bidi reordering (a line of mixed-direction text is drawn as Canvas
+  draws it), no hyphenation beyond soft hyphens. Text is placed from the top of its box.
+- Yoga's defaults apply, not CSS's: `flexDirection` is `"column"` and `flexShrink` is `0`. A percentage height of a
+  parent whose height depends on its children comes out as Yoga lays it out, which can depend on history.
 - `opacity` multiplies the alpha of each element below it; overlapping children are not composited as a group.
 - Paths are clipped to their box: give a stroke room with the `viewBox` or padding.
 - No style inheritance: set `color` and `fontSize` on each `text`.
-- At most 4 damage rectangles per commit (`maxRects`): many scattered changes merge into larger rectangles.
+- At most 4 damage rectangles per frame (`maxRects`): many scattered changes merge into larger rectangles.
+- A layer is a full-size canvas (width × height × 4 bytes) and the surface becomes a composite of all of them:
+  use layers for the few parts that animate, not for everything.
+- `hover` and `active` change paint only, not layout. Scrolling has no scroll bars, momentum or programmatic
+  scroll; offsets are whole pixels. Scrolling repaints the viewport rather than blitting it.
+- Between a commit and its frame (up to `1000 / maxFps` ms), `host.snapshot` and hit-testing see the last frame;
+  `host.flush` paints at once.
 - Pixel-exact incremental paint is proven on @napi-rs/canvas. The browser backend runs the same code (checked in
   Chrome), but browsers may rasterise on the GPU, where the same guarantee isn't tested.
 - Text measuring uses the backend's fonts: the browser example uses the browser's `sans-serif`, so it looks a
