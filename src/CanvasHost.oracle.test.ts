@@ -272,7 +272,7 @@ const check = Effect.fnUntraced(function* (seed: number, step: number, tree: Sce
 })
 
 it.live(
-  `incremental paint equals a fresh full paint, pixel for pixel (64 seeds × ${STEPS} random mutations)`,
+  `incremental paint equals a fresh full paint, pixel for pixel (64 seeds by default × ${STEPS} random steps)`,
   () =>
     Effect.gen(function* () {
       const seeds = yield* Seeds
