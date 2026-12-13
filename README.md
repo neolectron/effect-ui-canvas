@@ -280,6 +280,32 @@ up on every paint; the paint bounds are kept with the box, and elements without 
 In the browser example (Chrome, 800×480, ticking 4 times a second, the spinner 10 times), the frames repaint about
 4% of the pixels full repaints would; a spinner frame is 24 × 24 pixels, 0.1%.
 
+## Styles from yumcss
+
+[yumcss](https://github.com/astahmer/yumcss) resolves plain CSS (shorthands, units, gradients, shadow lists,
+`_hover` / `_active`) into its canvas paint format, a library-neutral style object any canvas renderer can read.
+`@neolectron/effect-ui-canvas/yumcss` reads it into `.style()` props (`yumcss` is an optional peer, used for its
+types only):
+
+```ts
+import { createCss } from "yumcss/canvas"
+import { fromPaintStyle } from "@neolectron/effect-ui-canvas/yumcss"
+
+const css = createCss()
+const button = fromPaintStyle(
+  css({ padding: "8px 16px", borderRadius: "6px", backgroundColor: "#3182ce", _hover: { backgroundColor: "#2b6cb0" } }),
+)
+h.box.style(button)
+```
+
+Everything the format carries is drawn: Yoga layout, every gradient, shadow lists with spread and `inset`,
+outlines, text effects, and `hover` / `active` as the host's own paint states. `textOverflow: "ellipsis"` becomes
+`maxLines: 1`, CSS's ellipsis on text that does not wrap. `adapter` is the same mapping as a yumcss
+`CanvasAdapter`, for tools that pick a renderer from yumcss's adapter registry. `src/Yumcss.test.ts` paints yumcss
+styles on Skia and checks the pixels, including the scene yumcss's Konva example paints:
+
+![yumcss's Konva scene, painted by effect-ui-canvas](docs/yumcss/konva-scene.png)
+
 ## Examples
 
 - `pnpm dev`: the [browser dashboard](examples/browser) (clock, counters, progress bars, a wrapped paragraph, a

@@ -11,7 +11,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./node": "./src/NodeGraphics.ts",
-    "./browser": "./src/BrowserGraphics.ts"
+    "./browser": "./src/BrowserGraphics.ts",
+    "./yumcss": "./src/Yumcss.ts"
   },
   "scripts": {
     "dev": "vite examples/browser",
@@ -28,7 +29,8 @@
   },
   "peerDependencies": {
     "@napi-rs/canvas": "^1.2.1",
-    "effect": "4.2.x"
+    "effect": "4.2.x",
+    "yumcss": "*"
   },
   "dependencies": {
     "@chenglou/pretext": "^1.0.0",
@@ -45,10 +47,14 @@
     "prettier": "3.10.1",
     "typescript": "7.0.2",
     "vite": "8.3.8",
-    "vitest": "5.1.0"
+    "vitest": "5.1.0",
+    "yumcss": "link:../yumcss/packages/yumcss"
   },
   "peerDependenciesMeta": {
     "@napi-rs/canvas": {
+      "optional": true
+    },
+    "yumcss": {
       "optional": true
     }
   },

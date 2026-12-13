@@ -206,6 +206,9 @@ importers:
       vitest:
         specifier: 5.1.0
         version: 5.1.0(@types/node@24.10.1)(vite@8.3.8(@types/node@24.10.1))
+      yumcss:
+        specifier: link:../yumcss/packages/yumcss
+        version: link:../yumcss/packages/yumcss
 
 packages:
 
