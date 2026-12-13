@@ -13,12 +13,33 @@ import type { Element } from "./Tree.ts"
 export const PointerPayload = Schema.Struct({ x: Schema.Number, y: Schema.Number })
 export type PointerPayload = typeof PointerPayload.Type
 
-/** The events every canvas element takes. The innermost element under the point with a handler gets them. */
+/** A key, as DOM `KeyboardEvent` names it: `key` (`"a"`, `"Enter"`) and `code` (`"KeyA"`), and the modifiers held. */
+export const KeyPayload = Schema.Struct({
+  key: Schema.String,
+  code: Schema.optional(Schema.String),
+  shiftKey: Schema.optional(Schema.Boolean),
+  ctrlKey: Schema.optional(Schema.Boolean),
+  altKey: Schema.optional(Schema.Boolean),
+  metaKey: Schema.optional(Schema.Boolean),
+})
+export type KeyPayload = typeof KeyPayload.Type
+
+/**
+ * The events every canvas element takes. The innermost element under the
+ * point with a handler gets the pointer ones; `CanvasHost.dispatch` sends any
+ * of them to an element, or to the element under a point.
+ */
 export interface Events {
   readonly pointerdown: PointerPayload
   readonly pointerup: PointerPayload
   /** A `pointerup` on the element the matching `pointerdown` hit. */
   readonly click: PointerPayload
+  /** The pointer was taken away mid-press (a touch turned into a scroll): no `pointerup`, no `click`. */
+  readonly pointercancel: PointerPayload
+  /** A secondary click: the host fires it from `dispatch`, as the page decides when one happens. */
+  readonly contextmenu: PointerPayload
+  /** A key pressed, sent by the page with `dispatch` to the element it gives the keyboard to. */
+  readonly keydown: KeyPayload
 }
 
 /** The canvas host marker, provided by `CanvasHost.layer`. */

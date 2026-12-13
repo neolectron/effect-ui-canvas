@@ -79,10 +79,22 @@ export class CanvasHost extends Context.Service<
      *
      * `down` and `up` also fire `pointerdown` and `pointerup` on the
      * innermost element with a handler; an `up` on the element whose `click`
-     * handler the last `down` hit fires `click`. Returns whether a handler
-     * produced a message.
+     * handler the last `down` hit fires `click`. `cancel` ends a press without
+     * `pointerup` or `click`: it fires `pointercancel` and clears the hover
+     * and active paint. Returns whether a handler produced a message.
      */
-    readonly pointer: (type: "move" | "down" | "up" | "leave", x: number, y: number) => boolean
+    readonly pointer: (type: "move" | "down" | "up" | "leave" | "cancel", x: number, y: number) => boolean
+    /**
+     * Fires `event` with `payload` on `at`, an element or the element under a
+     * point, or on the nearest element around it with a handler for it: for
+     * `contextmenu`, `keydown` or any event the page decides on. Returns
+     * whether a handler produced a message.
+     */
+    readonly dispatch: <K extends keyof Canvas.Events>(
+      at: Element | { readonly x: number; readonly y: number },
+      event: K,
+      payload: Canvas.Events[K],
+    ) => boolean
     /**
      * A wheel turn at a point: scrolls the `overflow: "scroll"` containers
      * under it by `dx`, `dy` pixels, innermost first, each as far as its
@@ -536,14 +548,14 @@ export const layer = (options: {
         return undefined
       }
 
-      const fire = (element: Element | undefined, event: string, payload: Canvas.PointerPayload): boolean => {
+      const fire = (element: Element | undefined, event: string, payload: unknown): boolean => {
         const events = element?.events
         const handler = events?.handlers[event]
         return events !== undefined && handler !== undefined && events.dispatch(event, handler, payload)
       }
 
       let clickTarget: Element | undefined
-      const pointer = (type: "move" | "down" | "up" | "leave", x: number, y: number): boolean => {
+      const pointer = (type: "move" | "down" | "up" | "leave" | "cancel", x: number, y: number): boolean => {
         const target = type === "leave" ? undefined : hit(x, y)
         const payload = { x, y }
         const over = chainOf(target)
@@ -564,8 +576,18 @@ export const layer = (options: {
             clickTarget = undefined
             return up || click
           }
+          case "cancel":
+            updateStates([], [])
+            clickTarget = undefined
+            return fire(handlerOf(target, "pointercancel"), "pointercancel", payload)
         }
       }
+
+      const dispatch = <K extends keyof Canvas.Events>(
+        at: Element | { readonly x: number; readonly y: number },
+        event: K,
+        payload: Canvas.Events[K],
+      ): boolean => fire(handlerOf(at instanceof Element ? at : hit(at.x, at.y), event), event, payload)
 
       /**
        * What the element shows for a property: its `active` value while
@@ -759,6 +781,7 @@ export const layer = (options: {
         snapshot: Effect.sync(() => ctx.getImageData(0, 0, width, height).data),
         png: surface.png,
         pointer,
+        dispatch,
         wheel,
       }
 

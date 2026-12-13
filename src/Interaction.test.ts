@@ -4,6 +4,7 @@ import { UiSchema } from "effect/ui"
 import * as Canvas from "./Canvas.ts"
 import { CanvasHost, mount } from "./CanvasHost.ts"
 import type { Rect } from "./Rect.ts"
+import type { Element } from "./Tree.ts"
 import { freshPaint, layer, mountScene, pixel, watchFrames } from "./testing/Harness.ts"
 import { box, type SceneNode, text } from "./testing/Scene.ts"
 
@@ -218,5 +219,64 @@ describe("hover and active", () => {
         // Only the click ran the view.
         assert.strictEqual(views - before, 1)
       }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
+  )
+})
+
+const Log = UiSchema.TaggedEnum({ Got: { what: Schema.String } })
+
+const Logger = Canvas.component({ name: "Logger", model: Schema.Array(Schema.String), message: Log }).make({
+  init: () => [],
+  update: { Got: ($, { what }) => $.set([...$.model, what]) },
+  view: (h) =>
+    h.box.style({ width: W, height: H, background: "#000000" }).children(
+      h.box
+        .style({
+          position: "absolute",
+          left: 20,
+          top: 20,
+          width: 80,
+          height: 40,
+          background: "#334155",
+          active: { background: "#38bdf8" },
+        })
+        .on("click", Log.Got({ what: "click" }))
+        .on("pointercancel", (p) => Log.Got({ what: `cancel ${p.x},${p.y}` }))
+        .on("contextmenu", (p) => Log.Got({ what: `menu ${p.x},${p.y}` }))
+        .on("keydown", (k) => Log.Got({ what: `key ${k.key}${k.ctrlKey === true ? "+ctrl" : ""}` }))
+        // A child without handlers: its events go to the box around it.
+        .children(h.box.style({ width: 20, height: 20, background: "#ffffff" })),
+    ),
+})
+
+describe("typed events", () => {
+  it.live("pointercancel ends a press without a click; contextmenu and keydown reach handlers through dispatch", () =>
+    Effect.gen(function* () {
+      const host = yield* CanvasHost
+      const frames = yield* watchFrames
+      const root = yield* mount(Logger, {})
+      yield* frames.take
+      const color = Effect.map(host.snapshot, (s) => pixel(s, W, 85, 45))
+      host.pointer("down", 50, 40)
+      yield* frames.take
+      assert.deepStrictEqual(yield* color, rgb("#38bdf8"))
+      assert.isTrue(host.pointer("cancel", 50, 40))
+      yield* frames.take
+      assert.deepStrictEqual(yield* color, rgb("#334155"), "the active paint goes")
+      // The release that follows a cancel clicks nothing.
+      host.pointer("up", 50, 40)
+      yield* frames.take
+      assert.deepStrictEqual(root.model(), ["cancel 50,40"])
+      // At a point: on the child, handled by the box around it.
+      assert.isTrue(host.dispatch({ x: 25, y: 25 }, "contextmenu", { x: 25, y: 25 }))
+      assert.isFalse(host.dispatch({ x: 150, y: 100 }, "contextmenu", { x: 150, y: 100 }), "nothing handles it there")
+      // To an element: the page's focused one.
+      const page = host.root.children[0] as Element
+      const inner = (page.children[0] as Element).children[0] as Element
+      assert.strictEqual(inner.events, undefined, "the child has no handlers of its own")
+      assert.isTrue(host.dispatch(inner, "keydown", { key: "Enter", code: "Enter", ctrlKey: true }))
+      yield* frames.take
+      assert.deepStrictEqual(root.model(), ["cancel 50,40", "menu 25,25", "key Enter+ctrl"])
+      assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
+    }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
   )
 })
