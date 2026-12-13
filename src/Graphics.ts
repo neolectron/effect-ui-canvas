@@ -35,6 +35,7 @@ export interface Context2D {
     readonly width: number
     /** From the `textBaseline` line up to the alphabetic baseline (negative: below it). */
     readonly alphabeticBaseline: number
+    readonly fontBoundingBoxAscent: number
     readonly fontBoundingBoxDescent: number
     readonly actualBoundingBoxAscent: number
   }

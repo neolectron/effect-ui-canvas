@@ -248,6 +248,44 @@ describe("paint", () => {
     }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
   )
 
+  it.live("text sits in its line box as CSS places it: the half-leading split above and below, as Chromium", () =>
+    Effect.gen(function* () {
+      // [fontSize, lineHeight, first ink row, last ink row] of "Hxg" in DejaVu Sans, rows from the top of the line
+      // box, measured in headless Chrome (`google-chrome-stable --headless=new --screenshot`, device scale 1).
+      const chromium = [
+        [20, 40, 13, 30],
+        [13, 19, 5, 16],
+        [30, 30, 3, 29],
+        [15, 22, 4, 18],
+        [17, 20, 3, 19],
+        [11, 16, 3, 12],
+        [24, 31, 5, 27],
+        [14, 18, 4, 16],
+        [9, 13, 2, 10],
+        [22, 23, 3, 22],
+        [16, 21, 4, 18],
+        [28, 40, 8, 34],
+      ] as const
+      for (const [fontSize, lineHeight, first, last] of chromium) {
+        const at = yield* paint(
+          box(
+            "line",
+            { width: W, height: H, background: "#ffffff" },
+            text("t", { fontSize, lineHeight: `${lineHeight}px`, color: "#000000" }, "Hxg"),
+          ),
+        )
+        const ink: Array<number> = []
+        for (let y = 0; y < lineHeight; y++)
+          for (let x = 0; x < W; x++)
+            if ((at(x, y)[0] ?? 255) < 200) {
+              ink.push(y)
+              break
+            }
+        assert.deepStrictEqual([ink[0], ink.at(-1)], [first, last], `${fontSize}px on a ${lineHeight}px line`)
+      }
+    }),
+  )
+
   it.live('fill and stroke "none" paint nothing, as in SVG, also from a hover state', () =>
     Effect.gen(function* () {
       const d = "M0 0 L10 0 L10 10 Z"

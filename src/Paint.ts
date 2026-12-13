@@ -318,16 +318,15 @@ const outlineOf = (style: Readonly<Record<string, unknown>>) => {
 }
 
 /**
- * Where text decorations of a font are, from its metrics, relative to the
- * middle of a line: the underline a third of the descent below the
- * alphabetic baseline, the line-through in the middle of the x-height, both
+ * Where text decorations of a font are, from its metrics and the line's
+ * alphabetic baseline: the underline a third of the descent below the
+ * baseline, the line-through in the baseline of the x-height, both
  * `fontSize / 14` thick (at least a pixel).
  */
-const decorationOf = (ctx: Context2D, style: Readonly<Record<string, unknown>>, middle: number) => {
+const decorationOf = (ctx: Context2D, style: Readonly<Record<string, unknown>>, baseline: number) => {
   const decoration = style.textDecoration
   if (decoration !== "underline" && decoration !== "line-through") return undefined
   const x = ctx.measureText("x")
-  const baseline = middle - x.alphabeticBaseline
   const thickness = Math.max(1, Math.round(TextLayout.fontSizeOf(style) / 14))
   const center =
     decoration === "underline"
@@ -340,7 +339,7 @@ const decorationOf = (ctx: Context2D, style: Readonly<Record<string, unknown>>, 
 /**
  * How far text decorations can reach past the line box of `lineHeight`,
  * above and below, for any font: no font puts its alphabetic baseline more
- * than half an em below the middle of the line, or its descent past half an
+ * than half an em below the baseline of the line, or its descent past half an
  * em more.
  */
 const decorationReach = (style: Readonly<Record<string, unknown>>) => {
@@ -411,6 +410,19 @@ export const paintBounds = (element: Element, box: Rect.Rect): Rect.Rect => {
 }
 
 /**
+ * How far below the top of its line box a line's alphabetic baseline is, as
+ * CSS places it: the font's ascent and descent (whole pixels, as Chromium
+ * rounds them) centred in the line box, the half-leading split above and
+ * below (the half above rounded down), then the ascent.
+ */
+const leadingOf = (ctx: Context2D, lineHeight: number): number => {
+  const m = ctx.measureText("")
+  const ascent = Math.round(m.fontBoundingBoxAscent)
+  const descent = Math.round(m.fontBoundingBoxDescent)
+  return Math.floor((lineHeight - (ascent + descent)) / 2) + ascent
+}
+
+/**
  * Paints the lines from the top of the content, each aligned within its
  * width: their shadows, an underline, the glyphs (inside the box, and its
  * corners), a line-through.
@@ -423,18 +435,19 @@ const paintText = (ctx: Context2D, element: Element, box: Rect.Rect, content: Re
   ctx.font = TextLayout.fontOf(style)
   ctx.letterSpacing = `${TextLayout.letterSpacingOf(style)}px`
   const color = (style.color as string | undefined) ?? "black"
-  ctx.textBaseline = "middle"
+  ctx.textBaseline = "alphabetic"
   ctx.textAlign = "left"
   const align = (style.textAlign as string | undefined) ?? "left"
+  const lead = leadingOf(ctx, lineHeight)
   const placed = lines.map((line, i) => {
     const room = content.width - line.width
     const x = content.x + (align === "center" ? room / 2 : align === "right" ? room : 0)
-    const middle = content.y + i * lineHeight + lineHeight / 2
-    const decoration = content.y + i * lineHeight < box.y + box.height ? decorationOf(ctx, style, middle) : undefined
+    const baseline = content.y + i * lineHeight + lead
+    const decoration = content.y + i * lineHeight < box.y + box.height ? decorationOf(ctx, style, baseline) : undefined
     // As wide as the line, and no wider than the box.
     const x0 = Math.max(box.x, Math.round(x))
     const x1 = Math.min(box.x + box.width, Math.round(x + line.width))
-    return { line, x, middle, decoration, x0, x1 }
+    return { line, x, baseline, decoration, x0, x1 }
   })
   const decorate = (over: boolean, dx: number) => {
     ctx.fillStyle = (style.textDecorationColor as string | undefined) ?? color
@@ -449,7 +462,7 @@ const paintText = (ctx: Context2D, element: Element, box: Rect.Rect, content: Re
     for (let i = shadows.length - 1; i >= 0; i--)
       cast(ctx, shadows[i]!, far, () => {
         ctx.fillStyle = color
-        for (const { line, x, middle } of placed) ctx.fillText(line.text, x - far, middle)
+        for (const { line, x, baseline } of placed) ctx.fillText(line.text, x - far, baseline)
         decorate(false, far)
         decorate(true, far)
       })
@@ -467,7 +480,7 @@ const paintText = (ctx: Context2D, element: Element, box: Rect.Rect, content: Re
     }
   }
   ctx.fillStyle = color
-  for (const { line, x, middle } of placed) ctx.fillText(line.text, x, middle)
+  for (const { line, x, baseline } of placed) ctx.fillText(line.text, x, baseline)
   if (own) ctx.restore()
   decorate(true, 0)
 }
