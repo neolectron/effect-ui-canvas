@@ -511,11 +511,12 @@ const paintPath = (ctx: Context2D, element: Element, content: Rect.Rect) => {
   ctx.translate(content.x + (content.width - vw * scale) / 2, content.y + (content.height - vh * scale) / 2)
   ctx.scale(scale, scale)
   ctx.translate(-vx, -vy)
-  if (style.fill !== undefined) {
+  // `"none"`, as SVG: nothing. The canvas would ignore it and keep the last colour, black.
+  if (style.fill !== undefined && style.fill !== "none") {
     ctx.fillStyle = style.fill
     ctx.fill(path)
   }
-  if (style.stroke !== undefined) {
+  if (style.stroke !== undefined && style.stroke !== "none") {
     ctx.strokeStyle = style.stroke
     ctx.lineWidth = (style.strokeWidth as number | undefined) ?? 1
     ctx.lineCap = (style.lineCap as string | undefined) ?? "butt"

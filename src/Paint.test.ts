@@ -195,6 +195,45 @@ describe("paint", () => {
     }),
   )
 
+  it.live('fill and stroke "none" paint nothing, as in SVG, also from a hover state', () =>
+    Effect.gen(function* () {
+      const d = "M0 0 L10 0 L10 10 Z"
+      const outlined = yield* paint(
+        path("p", { width: 50, height: 50, d, viewBox: [0, 0, 10, 10], fill: "none", stroke: "#0000ff" }),
+      )
+      assert.deepStrictEqual(outlined(45, 5), [0, 0, 0, 0], "inside the triangle: no fill")
+      assert.deepStrictEqual(outlined(25, 1), [0, 0, 255, 255], "its edge: the stroke")
+      const filled = yield* paint(
+        path("p", { width: 50, height: 50, d, viewBox: [0, 0, 10, 10], fill: "#00ff00", stroke: "none" }),
+      )
+      assert.deepStrictEqual(filled(45, 5), [0, 255, 0, 255])
+      // The hover state takes the fill away; the stroke stays.
+      const { host } = yield* mountScene(
+        box(
+          "root",
+          { width: W, height: H },
+          path("p", {
+            width: 50,
+            height: 50,
+            d,
+            viewBox: [0, 0, 10, 10],
+            fill: "#00ff00",
+            stroke: "#0000ff",
+            hover: { fill: "none" },
+          }),
+        ),
+      )
+      assert.deepStrictEqual(pixel(yield* host.snapshot, W, 45, 5), [0, 255, 0, 255])
+      host.pointer("move", 45, 5)
+      yield* settle
+      yield* host.flush
+      const hovered = yield* host.snapshot
+      assert.deepStrictEqual(pixel(hovered, W, 45, 5), [0, 0, 0, 0], "hovered: no fill")
+      assert.deepStrictEqual(pixel(hovered, W, 25, 1), [0, 0, 255, 255], "hovered: the stroke")
+      assert.deepStrictEqual(hovered, yield* freshPaint)
+    }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
+  )
+
   it.live("a repaint rectangle partway through pixels is grown to whole pixels before the clip and the clear", () =>
     Effect.gen(function* () {
       const { host } = yield* mountScene(

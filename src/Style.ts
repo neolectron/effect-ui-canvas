@@ -213,6 +213,7 @@ export const StatePaint = Schema.Struct({
   borderRadius: Schema.optional(Radius),
   opacity: Schema.optional(Schema.Number),
   color: Schema.optional(Color),
+  /** `"none"` takes the path's fill (or stroke) away while the state holds. */
   fill: Schema.optional(Color),
   stroke: Schema.optional(Color),
   /** A state may grow or shrink what the element paints: its old and new paint bounds are repainted. */
@@ -336,7 +337,9 @@ export const PathPaint = Schema.Struct({
   d: Schema.optional(Schema.String),
   /** `[minX, minY, width, height]`: the path is scaled to fit the box, centred, as SVG's default `xMidYMid meet`. */
   viewBox: Schema.optional(Schema.Tuple([Schema.Number, Schema.Number, Schema.Number, Schema.Number])),
+  /** A colour, or `"none"` (as SVG) for no fill. */
   fill: Schema.optional(Color),
+  /** A colour, or `"none"` for no stroke. */
   stroke: Schema.optional(Color),
   /** In viewBox units. */
   strokeWidth: Schema.optional(Schema.Number),
