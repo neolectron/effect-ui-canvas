@@ -125,6 +125,33 @@ export const fromPaintStyle = (style: CanvasPaintStyle): PaintedStyle => {
   return out as PaintedStyle
 }
 
+/** What `fromPaintStyles` makes of `css.create`'s styles: each as props, a style function as one returning props. */
+export type PaintedStyles<Styles> = {
+  readonly [K in keyof Styles]: Styles[K] extends (...args: infer Args) => CanvasPaintStyle
+    ? (...args: Args) => PaintedStyle
+    : PaintedStyle
+}
+
+/**
+ * Every style `css.create` made, as `.style({...})` props; a style function
+ * (`(percent: number) => ({ width: \`${percent}%\` })`) becomes one that
+ * returns props.
+ */
+export const fromPaintStyles = <
+  Styles extends Record<string, CanvasPaintStyle | ((...args: never) => CanvasPaintStyle)>,
+>(
+  styles: Styles,
+): PaintedStyles<Styles> => {
+  const out: Record<string, unknown> = {}
+  for (const [name, style] of Object.entries(styles))
+    out[name] =
+      typeof style === "function"
+        ? // The function's own parameters: `PaintedStyles` gives the result the same ones.
+          (...args: ReadonlyArray<unknown>) => fromPaintStyle(style(...(args as never)))
+        : fromPaintStyle(style)
+  return out as PaintedStyles<Styles>
+}
+
 /** effect-ui-canvas as a yumcss canvas adapter: it draws every feature of the format. */
 export const adapter: CanvasAdapter<PaintedStyle> = {
   id: "effect-ui-canvas",

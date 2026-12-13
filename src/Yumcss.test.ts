@@ -21,7 +21,7 @@ import { describe, expect, it } from "@effect/vitest"
 import * as Canvas from "./Canvas.ts"
 import * as CanvasHost from "./CanvasHost.ts"
 import { layer } from "./testing/Harness.ts"
-import { adapter, fromPaintStyle } from "./Yumcss.ts"
+import { adapter, fromPaintStyle, fromPaintStyles } from "./Yumcss.ts"
 
 const css = createCss()
 type Host = CanvasHost.CanvasHost["Service"]
@@ -150,6 +150,17 @@ describe("fromPaintStyle", () => {
       maxLines: 1,
     })
     expect(fromPaintStyle(css({ textOverflow: "ellipsis", lineClamp: "3" })).maxLines).toBe(3)
+  })
+
+  it("fromPaintStyles reads every style css.create made, and wraps its style functions", () => {
+    const made = css.create({
+      plain: { color: "red", _hover: { color: "blue" } },
+      fill: (percent: number) => ({ width: `${percent}%`, backgroundColor: "#00ff00" }),
+    })
+    const s = fromPaintStyles(made)
+    expect(s.plain).toEqual({ color: "red", hover: { color: "blue" } })
+    expect(s.fill(40)).toEqual({ width: "40%", background: "#00ff00" })
+    expect(s.fill(40)).toEqual(fromPaintStyle(made.fill(40)))
   })
 
   it("is a yumcss canvas adapter for the format it reads", () => {
