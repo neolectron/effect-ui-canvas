@@ -48,13 +48,20 @@
       a {
         color: #38bdf8;
       }
+      .note {
+        margin: 0;
+        color: #94a3b8;
+      }
+      code {
+        color: #e2e8f0;
+      }
     </style>
   </head>
   <body>
     <main>
       <div class="bar">
         <strong>effect-ui-canvas</strong>
-        <span>An effect/ui app painted straight to a canvas: no DOM, no CSS.</span>
+        <span>An effect/ui app painted straight to a canvas: no DOM.</span>
       </div>
       <div class="stage">
         <canvas id="surface" width="800" height="480"></canvas>
@@ -64,6 +71,10 @@
         <label><input id="flash" type="checkbox" checked /> Flash repainted areas</label>
         <span id="stats">waiting for the first frame…</span>
       </div>
+      <p class="note">
+        Every look is plain CSS (<code>css.create({ padding: "12px", _hover: {…} })</code>), resolved by
+        <a href="https://github.com/astahmer/yumcss">yumcss</a> into its canvas format and painted by effect-ui-canvas.
+      </p>
     </main>
     <script type="module" src="./main.ts"></script>
   </body>

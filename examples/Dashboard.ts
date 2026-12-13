@@ -2,11 +2,13 @@
  * The showcase: a live dashboard drawn by effect-ui-canvas. A clock,
  * counters, progress bars, a paragraph that wraps, a scrolling list that
  * reorders, a button with hover and pressed looks, and a spinner that
- * animates on a layer of its own.
+ * animates on a layer of its own. Every look is plain CSS, through yumcss.
  */
 import { Clock, Effect, Schedule, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
+import { createCss } from "yumcss/canvas"
 import * as Canvas from "../src/Canvas.ts"
+import { fromPaintStyles } from "../src/Yumcss.ts"
 
 export const width = 800
 export const height = 480
@@ -71,45 +73,154 @@ const palette = {
   hot: "#ef4444",
 }
 
+/**
+ * Every look of the dashboard, in plain CSS properties: yumcss resolves them
+ * (shorthands, units, gradients, shadows, `_hover` and `_active`) into its
+ * canvas paint format, and `fromPaintStyle` reads that into `.style({...})`.
+ */
+const css = createCss()
+const styles = css.create({
+  page: {
+    display: "flex",
+    flexDirection: "column",
+    width: `${width}px`,
+    height: `${height}px`,
+    padding: "20px",
+    gap: "16px",
+    backgroundColor: palette.page,
+  },
+  header: { display: "flex", flexDirection: "row", alignItems: "center", gap: "10px", height: "40px" },
+  heart: (beat: boolean) => ({ width: "24px", height: "24px", fill: beat ? palette.hot : "#7f1d1d" }),
+  title: { color: palette.text, fontSize: "22px", fontWeight: "bold", flexGrow: 1 },
+  clock: { color: palette.accent, fontSize: "28px", fontWeight: "bold" },
+  row: { display: "flex", flexDirection: "row", gap: "16px" },
+  card: {
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: 1,
+    flexBasis: "0px",
+    height: "84px",
+    padding: "12px",
+    backgroundColor: palette.card,
+    borderRadius: "12px",
+    justifyContent: "space-between",
+  },
+  caption: { color: palette.muted, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em" },
+  figure: { color: palette.text, fontSize: "30px", fontWeight: "bold" },
+  button: {
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: 1,
+    flexBasis: "0px",
+    height: "84px",
+    padding: "12px",
+    background: `radial-gradient(at 0% 0%, #7dd3fc, ${palette.accent})`,
+    borderRadius: "12px",
+    justifyContent: "space-between",
+    boxShadow: "0 6px 14px -2px rgba(56, 189, 248, 0.45)",
+    outline: "2px dashed transparent",
+    outlineOffset: "3px",
+    _hover: { background: "#7dd3fc", outlineColor: "#7dd3fc" },
+    _active: { background: "#0ea5e9" },
+  },
+  buttonCaption: { color: palette.page, fontSize: "11px", textTransform: "uppercase", letterSpacing: "0.08em" },
+  buttonFigure: { color: palette.page, fontSize: "30px", fontWeight: "bold" },
+  columns: { display: "flex", flexDirection: "row", flexGrow: 1, gap: "16px" },
+  column: { display: "flex", flexDirection: "column", flexGrow: 1, flexBasis: "0px", gap: "16px" },
+  panel: {
+    display: "flex",
+    flexDirection: "column",
+    gap: "8px",
+    padding: "14px",
+    backgroundColor: palette.card,
+    borderRadius: "12px",
+  },
+  aboutPanel: {
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: 1,
+    gap: "6px",
+    padding: "14px",
+    backgroundColor: palette.card,
+    borderRadius: "12px",
+  },
+  processesPanel: {
+    display: "flex",
+    flexDirection: "column",
+    flexGrow: 1,
+    flexBasis: "0px",
+    gap: "6px",
+    padding: "14px",
+    backgroundColor: palette.card,
+    borderRadius: "12px",
+  },
+  meter: { display: "flex", flexDirection: "row", alignItems: "center", gap: "12px", height: "22px" },
+  meterLabel: { color: palette.muted, fontSize: "13px", width: "70px" },
+  track: { flexGrow: 1, height: "12px", backgroundColor: palette.line, borderRadius: "6px" },
+  fill: (percent: number) => ({
+    width: `${percent}%`,
+    height: "12px",
+    borderRadius: "6px",
+    background: `linear-gradient(90deg, ${palette.accent}, ${percent > 80 ? palette.hot : palette.good})`,
+  }),
+  meterValue: { color: palette.text, fontSize: "13px", width: "44px", textAlign: "right" },
+  heading: { display: "flex", flexDirection: "row", alignItems: "center", gap: "8px" },
+  muted: { color: palette.muted, fontSize: "13px", flexGrow: 1 },
+  spinner: { width: "24px", height: "24px" },
+  arm: {
+    width: "24px",
+    height: "24px",
+    fill: "none",
+    stroke: palette.accent,
+    strokeWidth: "3",
+    strokeLinecap: "round",
+  },
+  about: { color: palette.text, fontSize: "13px", fontStyle: "italic", lineHeight: "19px", lineClamp: "5" },
+  processesTitle: { color: palette.muted, fontSize: "13px" },
+  list: { display: "flex", flexDirection: "column", flexGrow: 1, flexBasis: "0px", overflow: "scroll", gap: "2px" },
+  process: {
+    display: "flex",
+    flexDirection: "row",
+    height: "24px",
+    alignItems: "center",
+    gap: "10px",
+    padding: "0 6px",
+    borderRadius: "6px",
+    _hover: { backgroundColor: palette.line },
+  },
+  processName: {
+    color: palette.text,
+    fontSize: "14px",
+    flexGrow: 1,
+    whiteSpace: "nowrap",
+    textOverflow: "ellipsis",
+    overflow: "hidden",
+  },
+  cpu: (cpu: number) => ({
+    width: `${Math.max(2, cpu)}px`,
+    height: "8px",
+    borderRadius: "4px",
+    backgroundColor: cpu > 80 ? palette.hot : palette.warn,
+  }),
+  processCpu: { color: palette.text, fontSize: "14px", width: "44px", textAlign: "right" },
+})
+
+/** The styles as `.style({...})` props. */
+const s = fromPaintStyles(styles)
+
 type H = Canvas.H<typeof Message.Type>
 
-const card = (h: H, title: string, value: string, color: string) =>
-  h.box
-    .style({
-      flexGrow: 1,
-      flexBasis: 0,
-      height: 84,
-      padding: 12,
-      background: palette.card,
-      borderRadius: 12,
-      justifyContent: "space-between",
-    })
-    .children(
-      h.text
-        .style({ color: palette.muted, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em" })
-        .children(title),
-      h.text.style({ color, fontSize: 30, fontWeight: "bold" }).children(value),
-    )
+const card = (h: H, title: string, value: string) =>
+  h.box.style(s.card).children(h.text.style(s.caption).children(title), h.text.style(s.figure).children(value))
 
 const bar = (h: H, label: string, percent: number) =>
-  h.box.style({ flexDirection: "row", alignItems: "center", gap: 12, height: 22 }).children(
-    h.text.style({ color: palette.muted, fontSize: 13, width: 70 }).children(label),
-    h.box.style({ flexGrow: 1, height: 12, background: palette.line, borderRadius: 6 }).children(
-      h.box.style({
-        width: `${percent}%`,
-        height: 12,
-        borderRadius: 6,
-        background: {
-          angle: 90,
-          stops: [
-            [0, palette.accent],
-            [1, percent > 80 ? palette.hot : palette.good],
-          ],
-        },
-      }),
-    ),
-    h.text.style({ color: palette.text, fontSize: 13, width: 44, textAlign: "right" }).children(`${percent}%`),
-  )
+  h.box
+    .style(s.meter)
+    .children(
+      h.text.style(s.meterLabel).children(label),
+      h.box.style(s.track).children(h.box.style(s.fill(percent))),
+      h.text.style(s.meterValue).children(`${percent}%`),
+    )
 
 /** An arc of 270°, its start at `turn` eighths of a full turn: the spinner's arm. */
 const arc = (turn: number) => {
@@ -146,116 +257,60 @@ export const Dashboard = Canvas.component({ name: "Dashboard", model: Model, mes
   ],
   view: (h, model) => {
     const t = model.ticks
-    return h.box.style({ width, height, padding: 20, gap: 16, background: palette.page }).children(
-      h.box.style({ flexDirection: "row", alignItems: "center", gap: 10, height: 40 }).children(
-        h.path.style({
-          width: 24,
-          height: 24,
-          d: heart,
-          viewBox: [0, 0, 24, 24],
-          fill: t % 4 < 2 ? palette.hot : "#7f1d1d",
-        }),
-        h.text
-          .style({ color: palette.text, fontSize: 22, fontWeight: "bold", flexGrow: 1 })
-          .children("effect-ui-canvas"),
-        h.text.style({ color: palette.accent, fontSize: 28, fontWeight: "bold" }).children(clock(model.now)),
-      ),
-      h.box.style({ flexDirection: "row", gap: 16 }).children(
-        card(h, "Ticks", String(t), palette.text),
-        card(h, "Uptime (s)", String(Math.floor(t / 4)), palette.text),
+    return h.box.style(s.page).children(
+      h.box
+        .style(s.header)
+        .children(
+          h.path.style({ ...s.heart(t % 4 < 2), d: heart, viewBox: [0, 0, 24, 24] }),
+          h.text.style(s.title).children("effect-ui-canvas"),
+          h.text.style(s.clock).children(clock(model.now)),
+        ),
+      h.box.style(s.row).children(
+        card(h, "Ticks", String(t)),
+        card(h, "Uptime (s)", String(Math.floor(t / 4))),
         h.box
-          .style({
-            flexGrow: 1,
-            flexBasis: 0,
-            height: 84,
-            padding: 12,
-            background: {
-              type: "radial",
-              at: ["0%", "0%"],
-              stops: [
-                [0, "#7dd3fc"],
-                [1, palette.accent],
-              ],
-            },
-            borderRadius: 12,
-            justifyContent: "space-between",
-            boxShadow: [{ offsetX: 0, offsetY: 6, blur: 14, spread: -2, color: "rgba(56, 189, 248, 0.45)" }],
-            outlineWidth: 2,
-            outlineOffset: 3,
-            outlineStyle: "dashed",
-            hover: { background: "#7dd3fc", outlineColor: "#7dd3fc" },
-            active: { background: "#0ea5e9" },
-          })
+          .style(s.button)
           .on("click", Message.Clicked())
           .children(
-            h.text
-              .style({ color: palette.page, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.08em" })
-              .children("Click me"),
-            h.text.style({ color: palette.page, fontSize: 30, fontWeight: "bold" }).children(String(model.clicks)),
+            h.text.style(s.buttonCaption).children("Click me"),
+            h.text.style(s.buttonFigure).children(String(model.clicks)),
           ),
       ),
-      h.box.style({ flexDirection: "row", flexGrow: 1, gap: 16 }).children(
-        h.box.style({ flexGrow: 1, flexBasis: 0, gap: 16 }).children(
+      h.box.style(s.columns).children(
+        h.box.style(s.column).children(
           h.box
-            .style({ gap: 8, padding: 14, background: palette.card, borderRadius: 12 })
+            .style(s.panel)
             .children(
               bar(h, "CPU", (t * 3) % 101),
               bar(h, "Memory", 40 + (Math.floor(t / 10) % 50)),
               bar(h, "Disk", 72),
             ),
-          h.box.style({ flexGrow: 1, padding: 14, gap: 6, background: palette.card, borderRadius: 12 }).children(
-            h.box.style({ flexDirection: "row", alignItems: "center", gap: 8 }).children(
-              h.text.style({ color: palette.muted, fontSize: 13, flexGrow: 1 }).children("About this demo"),
+          h.box.style(s.aboutPanel).children(
+            h.box.style(s.heading).children(
+              h.text.style(s.muted).children("About this demo"),
               // Its own canvas: turning repaints this 24 × 24 layer, and nothing under it.
-              h.box.style({ width: 24, height: 24, layer: true }).children(
-                h.path.style({
-                  width: 24,
-                  height: 24,
-                  d: arc(model.spin % 8),
-                  viewBox: [0, 0, 24, 24],
-                  stroke: palette.accent,
-                  strokeWidth: 3,
-                  lineCap: "round",
-                }),
-              ),
+              h.box
+                .style({ ...s.spinner, layer: true })
+                .children(h.path.style({ ...s.arm, d: arc(model.spin % 8), viewBox: [0, 0, 24, 24] })),
             ),
-            h.text
-              .style({ color: palette.text, fontSize: 13, fontStyle: "italic", lineHeight: "19px", maxLines: 5 })
-              .children(about),
+            h.text.style(s.about).children(about),
           ),
         ),
-        h.box
-          .style({ flexGrow: 1, flexBasis: 0, padding: 14, gap: 6, background: palette.card, borderRadius: 12 })
-          .children(
-            h.text.style({ color: palette.muted, fontSize: 13 }).children("Processes (scroll me; they reorder by CPU)"),
-            h.box.style({ flexGrow: 1, flexBasis: 0, overflow: "scroll", gap: 2 }).children(
-              ...model.processes.map((p) =>
-                h.box
-                  .key(p.name)
-                  .style({
-                    flexDirection: "row",
-                    height: 24,
-                    alignItems: "center",
-                    gap: 10,
-                    padding: [0, 6],
-                    borderRadius: 6,
-                    hover: { background: palette.line },
-                  })
-                  .children(
-                    h.text.style({ color: palette.text, fontSize: 14, flexGrow: 1, maxLines: 1 }).children(p.name),
-                    h.box.style({
-                      width: Math.max(2, p.cpu),
-                      height: 8,
-                      borderRadius: 4,
-                      background: p.cpu > 80 ? palette.hot : palette.warn,
-                    }),
-                    h.text
-                      .style({ color: palette.text, fontSize: 14, width: 44, textAlign: "right" })
-                      .children(`${p.cpu}%`),
-                  ),
-              ),
+        h.box.style(s.processesPanel).children(
+          h.text.style(s.processesTitle).children("Processes (scroll me; they reorder by CPU)"),
+          h.box.style(s.list).children(
+            ...model.processes.map((p) =>
+              h.box
+                .key(p.name)
+                .style(s.process)
+                .children(
+                  h.text.style(s.processName).children(p.name),
+                  h.box.style(s.cpu(p.cpu)),
+                  h.text.style(s.processCpu).children(`${p.cpu}%`),
+                ),
             ),
           ),
+        ),
       ),
     )
   },
