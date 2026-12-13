@@ -196,8 +196,9 @@ export const LayoutStyle = Schema.Struct({
   bottom: Schema.optional(Schema.Number),
   left: Schema.optional(Schema.Number),
   /**
-   * `"hidden"` clips the children to the box; `"scroll"` clips them too, and
-   * the wheel scrolls them, as far as they reach past the box.
+   * `"hidden"` clips the children to the padding box and its rounded corners
+   * (less the border), as CSS; `"scroll"` clips them too, and the wheel
+   * scrolls them, as far as they reach past the box.
    */
   overflow: Schema.optional(Schema.Literals(["visible", "hidden", "scroll"])),
   /** Insets the content like CSS `border-width`, and is drawn inside the box. */

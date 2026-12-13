@@ -195,6 +195,59 @@ describe("paint", () => {
     }),
   )
 
+  it.live("overflow hidden clips children to the padding box and its rounded corners, each its own", () =>
+    Effect.gen(function* () {
+      const red = [255, 0, 0, 255]
+      const clear = [0, 0, 0, 0]
+      const at = yield* paint(
+        box(
+          "clip",
+          { width: 60, height: 40, overflow: "hidden", borderRadius: [20, 0, 20, 0] },
+          box("c", { width: 60, height: 40, background: "#ff0000" }),
+        ),
+      )
+      assert.deepStrictEqual(at(1, 1), clear, "the round top-left corner cuts the child")
+      assert.deepStrictEqual(at(58, 38), clear, "the round bottom-right corner cuts it")
+      assert.deepStrictEqual(at(58, 1), red, "the square top-right corner keeps it")
+      assert.deepStrictEqual(at(1, 38), red, "the square bottom-left corner keeps it")
+      assert.deepStrictEqual(at(30, 20), red)
+      // A border insets the clip: the child shows inside it only, and the corners shrink by it.
+      const bordered = yield* paint(
+        box(
+          "clip",
+          { width: 60, height: 40, overflow: "scroll", borderWidth: 4, borderColor: "#0000ff", borderRadius: 12 },
+          box("c", { position: "absolute", left: -4, top: -4, width: 80, height: 60, background: "#ff0000" }),
+        ),
+      )
+      assert.deepStrictEqual(bordered(30, 1), [0, 0, 255, 255], "the border shows over no child")
+      assert.deepStrictEqual(bordered(30, 5), red)
+      assert.deepStrictEqual(bordered(5, 5), [0, 0, 255, 255], "the inner corner (radius 8) cuts the child")
+    }),
+  )
+
+  it.live("a hover state rounding a clipping box repaints its children, exactly", () =>
+    Effect.gen(function* () {
+      const { host } = yield* mountScene(
+        box(
+          "root",
+          { width: W, height: H },
+          box(
+            "clip",
+            { width: 60, height: 40, overflow: "hidden", hover: { borderRadius: 16 } },
+            box("c", { width: 60, height: 40, background: "#ff0000" }),
+          ),
+        ),
+      )
+      assert.deepStrictEqual(pixel(yield* host.snapshot, W, 1, 1), [255, 0, 0, 255])
+      host.pointer("move", 30, 20)
+      yield* settle
+      yield* host.flush
+      const hovered = yield* host.snapshot
+      assert.deepStrictEqual(pixel(hovered, W, 1, 1), [0, 0, 0, 0])
+      assert.deepStrictEqual(hovered, yield* freshPaint)
+    }).pipe(Effect.scoped, Effect.provide(layer(W, H))),
+  )
+
   it.live('fill and stroke "none" paint nothing, as in SVG, also from a hover state', () =>
     Effect.gen(function* () {
       const d = "M0 0 L10 0 L10 10 Z"
@@ -250,9 +303,7 @@ describe("paint", () => {
       ctx.beginPath()
       ctx.rect(0, 0, W, H)
       ctx.fill()
-      Paint.repaint(ctx, host.root, { x: 10.6, y: 5.2, width: 20.1, height: 10.5 }, (e, b) =>
-        Paint.rasterize(graphics.make, e, b),
-      )
+      Paint.repaint(ctx, host.root, { x: 10.6, y: 5.2, width: 20.1, height: 10.5 }, Paint.fresh(graphics.make))
       const snapshot = yield* host.snapshot
       // Every pixel the rectangle touches, edges included, is fully repainted; the ones next to it are not.
       for (const [x, y] of [
@@ -287,7 +338,7 @@ describe("paint", () => {
           ),
         )
         // The right border runs from 78.5 to 80: pixel column 78 is half covered.
-        const raster: Paint.Raster = (e, b) => Paint.rasterize(graphics.make, e, b)
+        const raster = Paint.fresh(graphics.make)
         Paint.repaint(host.surface.context, host.root, { x: 78, y: 0, width: 18, height: 26 }, raster)
         assert.deepStrictEqual(yield* host.snapshot, yield* freshPaint)
       }).pipe(Effect.scoped, Effect.provide(layer(100, 60))),

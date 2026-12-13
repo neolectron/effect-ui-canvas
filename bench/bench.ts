@@ -128,7 +128,10 @@ const run = Effect.fnUntraced(function* (surface: (typeof surfaces)[number], upd
   const damage = last!.damage
   const ctx = host.surface.context
   const { width, height } = surface
-  const raster: Paint.Raster = (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box))
+  const raster: Paint.Raster = {
+    own: (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box)),
+    make: graphics.make,
+  }
   const all = [{ x: 0, y: 0, width, height }]
   const paint = (rects: ReadonlyArray<Rect>) => () => {
     for (const r of rects) Paint.repaint(ctx, host.root, r, raster)

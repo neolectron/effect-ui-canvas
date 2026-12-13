@@ -61,6 +61,7 @@ export interface Context2D {
   lineCap: string
   lineJoin: string
   globalAlpha: number
+  globalCompositeOperation: string
   shadowColor: string
   shadowBlur: number
   shadowOffsetX: number

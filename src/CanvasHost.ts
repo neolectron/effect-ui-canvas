@@ -402,7 +402,10 @@ export const layer = (options: {
         return false
       }
 
-      const raster: Paint.Raster = (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box))
+      const raster: Paint.Raster = {
+        own: (element, box) => (element.raster ??= Paint.rasterize(graphics.make, element, box)),
+        make: graphics.make,
+      }
 
       /** Lays out and paints everything the commits since the last frame changed, as one frame. */
       const paint = (): boolean => {
@@ -603,6 +606,9 @@ export const layer = (options: {
         if (Layout.apply(node.yoga, name, node.style)) layoutDirty = true
         // `zIndex` changes what it paints over and under, and `visibility` is inherited: its whole subtree is repainted where it lies.
         if (name === "opacity" || name === "overflow" || name === "zIndex" || name === "visibility")
+          dirtySubtrees.add(node)
+        // An element that hides its overflow clips its children to its corners, less its border.
+        if (clips(node) && (name === "borderWidth" || name === "borderRadius" || corners.has(name)))
           dirtySubtrees.add(node)
         if (name === "zIndex" && layerMarks.size > 0) layersDirty = true
         if (name === "layer") {

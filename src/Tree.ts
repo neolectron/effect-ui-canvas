@@ -35,6 +35,8 @@ export class Element {
   path: Path | undefined = undefined
   /** Its own paint, for an element with anti-aliased geometry, until its paint or size changes. */
   raster: Surface | undefined = undefined
+  /** The mask of its overflow clip, when rounded, and the shape it was made for. */
+  clipMask: { readonly key: string; readonly surface: Surface } | undefined = undefined
   /** A `text` element's prepared text and lines, kept until its text, font or width changes. */
   readonly typeset: TextCache = {}
   events:

@@ -32,7 +32,7 @@ export const freshPaint = Effect.gen(function* () {
   })
   // Fresh rasters too, so a stale cached one can't hide.
   const all = { x: 0, y: 0, width: fresh.width, height: fresh.height }
-  const raster: Paint.Raster = (element, box) => Paint.rasterize(graphics.make, element, box)
+  const raster = Paint.fresh(graphics.make)
   // Neither the bounds nor the paint bounds the host keeps, so stale ones can't hide.
   const kept = new Map<Element, readonly [Rect.Rect | undefined, Rect.Rect | undefined]>()
   each(host.root, (element) => {

@@ -601,6 +601,120 @@ function clipTo(ctx: Context2D, r: Rect.Rect) {
   ctx.clip()
 }
 
+/** The padding box and its corners (less the border) of an element that hides its overflow: where CSS shows its children. */
+const overflowShape = (element: Element, box: Rect.Rect) => {
+  const border = (element.style.borderWidth as number | undefined) ?? 0
+  const radii = radiiOf(element.style)
+  return {
+    padding: grow(box, -border),
+    radii: isRounded(radii) ? (fit(box, radii).map((v) => Math.max(0, v - border)) as unknown as Corners) : square,
+    border,
+  }
+}
+
+/**
+ * Whether the element's overflow clip is a plain whole-pixel rectangle. A
+ * rounded one, or one inset by a fractional border, is anti-aliased, and
+ * Skia's anti-aliased clip blends its edge differently depending on where
+ * another clip cuts it (by up to 35 levels at a corner, measured): such a
+ * clip is a mask, rastered once and blitted on whole pixels.
+ */
+const plainOverflow = (element: Element): boolean =>
+  !isRounded(radiiOf(element.style)) && Number.isInteger((element.style.borderWidth as number | undefined) ?? 0)
+
+/** The element's overflow clip as an opaque mask the size of its box, kept with the element until its shape changes. */
+const maskOf = (make: Raster["make"], element: Element, box: Rect.Rect): Surface => {
+  const { padding, radii } = overflowShape(element, box)
+  const key = `${box.width} ${box.height} ${padding.x - box.x} ${radii.join(" ")}`
+  if (element.clipMask?.key === key) return element.clipMask.surface
+  const surface = make(box.width, box.height)
+  if (padding.width > 0 && padding.height > 0) {
+    shape(surface.context, { ...padding, x: padding.x - box.x, y: padding.y - box.y }, radii)
+    surface.context.fillStyle = "#000000"
+    surface.context.fill()
+  }
+  element.clipMask = { key, surface }
+  return surface
+}
+
+/** Scratch surfaces, one per depth of nested masked clips, reused between repaints. */
+const scratches = new WeakMap<Raster["make"], Array<Surface>>()
+
+const scratchOf = (make: Raster["make"], depth: number, width: number, height: number): Surface => {
+  let pool = scratches.get(make)
+  if (pool === undefined) scratches.set(make, (pool = []))
+  const have = pool[depth]
+  if (have !== undefined && have.width >= width && have.height >= height) return have
+  const surface = make(Math.max(width, have?.width ?? 0), Math.max(height, have?.height ?? 0))
+  pool[depth] = surface
+  return surface
+}
+
+/**
+ * Paints `area` (whole pixels) through the overflow clips of `clippers`: a
+ * plain one clips directly. Masked ones get the paint on a scratch surface
+ * covering their boxes, cut by each whole mask with a `destination-in` blit,
+ * then the part in `area` is blitted over. The masks are always blitted
+ * whole, at the same place: Skia's `destination-in` rounds a pixel
+ * differently depending on the run it's blitted in (by up to 4 levels,
+ * measured), so a blit cut to `area` would not paint the same under any cut.
+ */
+const throughClips = (
+  ctx: Context2D,
+  area: Rect.Rect,
+  clippers: ReadonlyArray<Element>,
+  raster: Raster,
+  depth: number,
+  paint: (ctx: Context2D, depth: number) => void,
+) => {
+  const masked = clippers.filter((at) => !plainOverflow(at))
+  ctx.save()
+  for (const at of clippers) if (plainOverflow(at)) clipTo(ctx, overflowShape(at, at.box!).padding)
+  if (masked.length === 0) {
+    paint(ctx, depth)
+    ctx.restore()
+    return
+  }
+  // Where every mask shows: their boxes, together, which no repaint moves.
+  const frame = masked.map((at) => at.box!).reduce((r, box) => Rect.intersection(r, box))
+  const inside = Rect.intersection(area, frame)
+  if (Rect.isEmpty(inside)) {
+    ctx.restore()
+    return
+  }
+  const scratch = scratchOf(raster.make, depth, frame.width, frame.height)
+  const sc = scratch.context
+  sc.save()
+  sc.clearRect(0, 0, frame.width, frame.height)
+  sc.translate(-frame.x, -frame.y)
+  clipTo(sc, inside)
+  for (const at of clippers) if (plainOverflow(at)) clipTo(sc, overflowShape(at, at.box!).padding)
+  paint(sc, depth + 1)
+  sc.restore()
+  sc.save()
+  sc.globalCompositeOperation = "destination-in"
+  for (const at of masked) {
+    const box = at.box!
+    const mask = maskOf(raster.make, at, box)
+    sc.drawImage(
+      mask.canvas as Bitmap,
+      0,
+      0,
+      box.width,
+      box.height,
+      box.x - frame.x,
+      box.y - frame.y,
+      box.width,
+      box.height,
+    )
+  }
+  sc.restore()
+  // Whole too, at the same place; it is transparent outside `inside`, and the clip keeps the rest.
+  clipTo(ctx, inside)
+  ctx.drawImage(scratch.canvas as Bitmap, 0, 0, frame.width, frame.height, frame.x, frame.y, frame.width, frame.height)
+  ctx.restore()
+}
+
 /** Whether a square line `width` wide covers whole pixels: solid, of a whole width and offset. */
 const crisp = (width: number, style: unknown, offset = 0) =>
   Number.isInteger(width) && Number.isInteger(offset) && (style === undefined || style === "solid")
@@ -644,8 +758,16 @@ export const rasterize = (
   return surface
 }
 
-/** Gives the bitmap of an element whose paint is rastered: cached by the host, fresh for a reference paint. */
-export type Raster = (element: Element, box: Rect.Rect) => Surface
+/** Where the paint of rastered elements, and the surfaces masked clips need, come from. */
+export interface Raster {
+  /** The bitmap of an element whose paint is rastered: cached by the host, fresh for a reference paint. */
+  readonly own: (element: Element, box: Rect.Rect) => Surface
+  /** A transparent surface: for clip masks and the scratch surfaces masked clips paint through. */
+  readonly make: (width: number, height: number) => Surface
+}
+
+/** Rasters every element's paint anew: for a reference paint. */
+export const fresh = (make: Raster["make"]): Raster => ({ own: (element, box) => rasterize(make, element, box), make })
 
 /** Whether the element starts a layer: it and everything inside it paint on a canvas of their own. */
 export const isLayer = (element: Element): boolean => element.style.layer === true
@@ -669,6 +791,7 @@ const paintElement = (
   raster: Raster,
   layer: Element | undefined,
   parentShows: boolean,
+  depth = 0,
 ): void => {
   // Another layer's: painted on its own canvas.
   if (element !== layer && isLayer(element)) return
@@ -685,7 +808,7 @@ const paintElement = (
     clipTo(ctx, own)
     ctx.globalAlpha = opacity
     if (rastered(element)) {
-      const bitmap = raster(element, box).canvas as Bitmap
+      const bitmap = raster.own(element, box).canvas as Bitmap
       ctx.drawImage(bitmap, 0, 0, own.width, own.height, own.x, own.y, own.width, own.height)
     } else {
       paintOwn(ctx, element, box)
@@ -695,12 +818,11 @@ const paintElement = (
   if (clips(element)) {
     const inner = Rect.intersection(clip, box)
     if (Rect.isEmpty(inner)) return
-    ctx.save()
-    clipTo(ctx, box)
-    for (const child of stacked(element)) paintElement(ctx, child, inner, opacity, raster, layer, visible)
-    ctx.restore()
+    throughClips(ctx, inner, [element], raster, depth, (c, d) => {
+      for (const child of stacked(element)) paintElement(c, child, inner, opacity, raster, layer, visible, d)
+    })
   } else {
-    for (const child of stacked(element)) paintElement(ctx, child, clip, opacity, raster, layer, visible)
+    for (const child of stacked(element)) paintElement(ctx, child, clip, opacity, raster, layer, visible, depth)
   }
 }
 
@@ -725,14 +847,18 @@ export const repaint = (ctx: Context2D, root: Element, rect: Rect.Rect, raster: 
   else {
     let alpha = 1
     let clip = area
+    const clippers: Array<Element> = []
     for (let at = layer.parent; at !== undefined; at = at.parent) {
       alpha *= (at.style.opacity as number | undefined) ?? 1
-      if (clips(at) && at.box !== undefined) clip = Rect.intersection(clip, at.box)
+      if (clips(at) && at.box !== undefined) {
+        clip = Rect.intersection(clip, at.box)
+        clippers.push(at)
+      }
     }
-    if (!Rect.isEmpty(clip) && alpha > 0) {
-      clipTo(ctx, clip)
-      paintElement(ctx, layer, clip, alpha, raster, layer, inheritedShows(layer))
-    }
+    if (!Rect.isEmpty(clip) && alpha > 0)
+      throughClips(ctx, clip, clippers, raster, 0, (c, d) =>
+        paintElement(c, layer, clip, alpha, raster, layer, inheritedShows(layer), d),
+      )
   }
   ctx.restore()
 }

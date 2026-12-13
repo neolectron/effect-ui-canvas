@@ -206,6 +206,11 @@ describe("clipped repaints", () => {
       background: "#ffffff",
       boxShadow: [{ offsetX: 2, offsetY: 3, blur: 4, color: "#000000", inset: true }],
     }),
+    "rounded overflow clip": box(
+      "b",
+      { ...at, overflow: "hidden", borderRadius: [10, 3, 7, 0], borderWidth: 2, borderColor: "#00aa00" },
+      box("c", { width: 60, height: 40, background: "#ff0000" }),
+    ),
     "text shadow and underline": text(
       "t",
       {
@@ -223,7 +228,7 @@ describe("clipped repaints", () => {
   it.live("every kind paints the same under any whole-pixel clip, whatever cuts it", () =>
     Effect.gen(function* () {
       const graphics = yield* Graphics
-      const raster: Paint.Raster = (e, b) => Paint.rasterize(graphics.make, e, b)
+      const raster = Paint.fresh(graphics.make)
       for (const [name, node] of Object.entries(cases))
         yield* Effect.scoped(
           Effect.gen(function* () {
