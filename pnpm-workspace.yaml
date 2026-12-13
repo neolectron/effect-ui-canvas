@@ -4,5 +4,6 @@ minimumReleaseAgeExclude:
   - "@effect/vitest@4.2.0"
   - "@effect/platform-node@4.2.0"
   - "@effect/platform-node-shared@4.2.0"
+  - yumcss@0.2.0
 onlyBuiltDependencies:
   - "@effect/tsgo"
