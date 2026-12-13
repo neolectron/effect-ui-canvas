@@ -11,8 +11,9 @@ changed, not the whole screen.
 
 _The [browser example](examples/browser), in Chrome: a live dashboard with a wrapped paragraph, a scrolled
 list (its damage stays in the viewport), a button under the pointer (radial gradient, shadow, dashed outline on
-hover), uppercase labels, an italic paragraph and a spinner on a layer of its own. Red boxes
-flash where each frame repainted; the counter shows about 4% of the pixels a full repaint would touch._
+hover), uppercase labels, an italic paragraph and a spinner on a layer of its own. Every look is plain CSS
+through [yumcss](#styles-from-yumcss). Red boxes flash where each frame repainted; the counter shows about 4% of
+the pixels a full repaint would touch._
 
 ## Example
 
@@ -80,17 +81,23 @@ This exact code is a test ([Readme.test.ts](src/Readme.test.ts)). In the browser
     `"normal"`), `letterSpacing` (pixels, or `"0.05em"`), `textAlign`, `whiteSpace: "normal" | "nowrap" | "pre-wrap"`, `maxLines`.
   - image: `src` (encoded bytes, decoded once, or a decoded image), `fit: "contain" | "cover" | "fill"` and
     `objectPosition` (`[x, y]` in pixels or percentages of the room left over).
-  - path: SVG `d`, `viewBox`, `fill`, `stroke`, `strokeWidth`, `lineCap`, `lineJoin`.
+  - path: SVG `d`, `viewBox`, `fill`, `stroke` (`"none"` paints nothing, as in SVG), `strokeWidth`, `lineCap`,
+    `lineJoin`.
 - **Frames**: `host.frames` is a `Stream<Frame>`; `Frame = { damage: Rect[], patches: { rect, rgba }[] }`.
   The first frame is the whole surface, so a late subscriber can draw everything once. Commits are coalesced
   into at most `maxFps` frames a second (`CanvasHost.layer({ width, height, maxFps })`, 60 by default);
   `host.flush` paints what is pending at once.
-- **Input**: `host.pointer("move" | "down" | "up" | "leave", x, y)` drives `hover` and `active`, and runs the
-  innermost element's handler (`pointerdown`, `pointerup`, `click`) like a click in a browser.
+- **Input**: `host.pointer("move" | "down" | "up" | "leave" | "cancel", x, y)` drives `hover` and `active`, and
+  runs the innermost element's handler (`pointerdown`, `pointerup`, `click`, `pointercancel`) like a click in a
+  browser. `host.dispatch(elementOrPoint, event, payload)` fires any event on an element, or the element under a
+  point, or the nearest one around it with a handler: `contextmenu` (`{ x, y }`) and `keydown` (`{ key, code,
+shiftKey, ctrlKey, altKey, metaKey }`) are typed for `.on(...)`, and the page decides when they happen.
   `host.wheel(x, y, dx, dy)` scrolls the `overflow: "scroll"` containers under the point.
 - **Snapshots**: `host.snapshot` (RGBA), `host.png`, and `host.canvases()` (the base and each layer).
 - **Backends**: `NodeGraphics.layer()` on [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas) (Skia), with
-  DejaVu Sans bundled as the default font so text looks the same everywhere; `BrowserGraphics.layer` on
+  DejaVu Sans bundled as the default font so text looks the same everywhere, and your own files with
+  `NodeGraphics.layer({ fonts: [{ path, family }] })`: several files of one family are its faces, picked by
+  `fontWeight` and `fontStyle` (read from each file, or given as `weight` and `style`); `BrowserGraphics.layer` on
   `OffscreenCanvas`. Both implement one small `Graphics` service, so another backend is a Layer.
 
 ### Spacing, line height and stacking
@@ -226,6 +233,8 @@ pixels: lines sit at their exact (possibly fractional) line height, but Yoga onl
 it rounds a fractional one differently depending on what it laid out before (400 seeds found it). `maxLines` cuts the rest and
 ends the last line in `…`. Pretext measures with a global `OffscreenCanvas`: the browser's, or in Node one whose
 context is Skia's, which `NodeGraphics.layer` installs, so lines are measured in the fonts they are painted in.
+Each line sits in its line box as CSS places it: the font's ascent and descent centred, the half-leading split
+above and below. A test checks the ink rows against headless Chrome's for twelve sizes and line heights.
 
 ## Layers
 
@@ -237,7 +246,10 @@ order, keeps its ancestors' opacity and clip, and pointer input hit-tests in tha
 
 ## Scrolling, hover and active
 
-`overflow: "scroll"` clips like `"hidden"`; `host.wheel` scrolls the containers under the point, innermost first,
+`overflow: "hidden"` clips the children to the padding box and its rounded corners (each corner's own radius, less
+the border), as CSS. A rounded clip is a mask, rastered once per shape and applied on a scratch surface with
+whole-pixel blits, so a partial repaint still matches a full one pixel for pixel. `overflow: "scroll"` clips like
+`"hidden"`; `host.wheel` scrolls the containers under the point, innermost first,
 each as far as its content reaches, and hands the rest to the one around it. Offsets are whole pixels. The
 offset shifts the boxes of everything inside, so damage, painting and hit-testing simply follow; the damage is cut
 to the viewport, which is repainted (no blit: the oracle proves the simple way exact). `hover` and `active` are
@@ -284,19 +296,43 @@ In the browser example (Chrome, 800×480, ticking 4 times a second, the spinner 
 
 [yumcss](https://github.com/astahmer/yumcss) resolves plain CSS (shorthands, units, gradients, shadow lists,
 `_hover` / `_active`) into its canvas paint format, a library-neutral style object any canvas renderer can read.
-`@neolectron/effect-ui-canvas/yumcss` reads it into `.style()` props (`yumcss` is an optional peer, used for its
-types only):
+`@neolectron/effect-ui-canvas/yumcss` reads it into `.style()` props. `yumcss` is an optional peer:
+
+```sh
+pnpm add yumcss
+```
 
 ```ts
 import { createCss } from "yumcss/canvas"
-import { fromPaintStyle } from "@neolectron/effect-ui-canvas/yumcss"
+import { fromPaintStyle, fromPaintStyles } from "@neolectron/effect-ui-canvas/yumcss"
 
 const css = createCss()
-const button = fromPaintStyle(
-  css({ padding: "8px 16px", borderRadius: "6px", backgroundColor: "#3182ce", _hover: { backgroundColor: "#2b6cb0" } }),
+const s = fromPaintStyles(
+  css.create({
+    button: {
+      padding: "8px 16px",
+      borderRadius: "6px",
+      backgroundColor: "#3182ce",
+      boxShadow: "0 6px 14px -2px rgba(49, 130, 206, 0.45)",
+      _hover: { backgroundColor: "#2b6cb0" },
+      _active: { backgroundColor: "#2a4365" },
+    },
+    label: { color: "#ffffff", fontSize: "14px", fontWeight: "600" },
+    // A style function: called with the view's values, it returns props.
+    meter: (percent: number) => ({
+      width: `${percent}%`,
+      height: "8px",
+      background: "linear-gradient(90deg, #3182ce, #e53e3e)",
+    }),
+  }),
 )
-h.box.style(button)
+
+h.box.style(s.button).on("click", Message.Pressed()).children(h.text.style(s.label).children("Press"))
+h.box.style(s.meter(40))
+// One style: fromPaintStyle(css({ color: "red" })).
 ```
+
+The [browser dashboard](examples/Dashboard.ts) takes every look from `css.create` this way.
 
 Everything the format carries is drawn: Yoga layout, every gradient, shadow lists with spread and `inset`,
 outlines, text effects, and `hover` / `active` as the host's own paint states. `textOverflow: "ellipsis"` becomes
@@ -316,7 +352,7 @@ styles on Skia and checks the pixels, including the scene yumcss's Konva example
 ## Limitations
 
 - Text is one style per element: no spans, no bidi reordering (a line of mixed-direction text is drawn as Canvas
-  draws it), no hyphenation beyond soft hyphens. Text is placed from the top of its box.
+  draws it), no hyphenation beyond soft hyphens. Lines start at the top of the text's box (no vertical align).
 - Yoga's defaults apply, not CSS's: `flexDirection` is `"column"` and `flexShrink` is `0`. A percentage height of a
   parent whose height depends on its children comes out as Yoga lays it out, which can depend on history.
 - `boxShadow` and `textShadow` take pixels only; a blur is Skia's (or the browser's) Gaussian, which matches
